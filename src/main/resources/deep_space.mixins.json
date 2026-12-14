@@ -11,6 +11,7 @@
     "SpaceChunkSaveMixin",
     "LevelLocalSunMixin",
     "MobSunBurnMixin",
+    "SpaceNoVoidMixin",
     "PhantomSpawnerMixin",
     "ServerLevelLocalSkyMixin",
     "BlockEntityLocalSkyMixin",
