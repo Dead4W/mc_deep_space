@@ -91,7 +91,7 @@ public final class PlanetLodGenerator implements IDhApiWorldGenerator {
             }
             NANOS.addAndGet(System.nanoTime() - t0);
             long n = SECTIONS.incrementAndGet();
-            if (Long.bitCount(n) == 1 && n >= 64)
+            if (Long.bitCount(n) == 1)
                 DeepSpace.LOG.info("Planet LODs: {} sections, {} ms each on average", n, NANOS.get() / n / 1_000_000.0);
             resultConsumer.accept(pooledFullDataSource);
         }, worldGeneratorThreadPool);

@@ -50,8 +50,8 @@ import java.util.*;
  * two levels meet show no gaps. Colours are smoothed over the neighbours (the tiles carry a shared apron), so
  * scattered biome samples blend instead of making a speckle.
  * <p>
- * On a planet with Distant Horizons drawing, DH's far terrain (ours: {@code dh.PlanetLodGenerator}) is the ground
- * out to DH's range; there only the globe and the 256-block level are kept, as the backdrop past that range.
+ * On a planet with Distant Horizons drawing, DH's far terrain (ours: {@code dh.PlanetLodGenerator}) is the ground:
+ * the planet you stand on is not drawn from this mesh at all, only the other bodies in its sky.
  */
 @EventBusSubscriber(modid = DeepSpace.MOD_ID, value = Dist.CLIENT)
 public final class PlanetView {
@@ -59,8 +59,6 @@ public final class PlanetView {
 
     /** Per level: how far around the point under the viewer it is drawn, and above what height it is not used. */
     static final double[] RING = {Double.MAX_VALUE, 24_000, 6_000, 1_500};
-    /** On a planet with Distant Horizons drawing, the levels from this one down are left to DH. */
-    static final int DH_COARSEST = 2;
     /** Above these heights a level of detail is not used. */
     static final double[] ALT = {Double.MAX_VALUE, 80_000, 20_000, 4_000};
     static final int LEVELS = PlanetTiles.SPACING.length;
@@ -249,8 +247,6 @@ public final class PlanetView {
     static boolean useLevel(View v, int level) {
         double lat = Math.abs(2 * Math.PI * v.z / v.planet.circumference());
         if (lat > Math.toRadians(70)) return false; // near the poles the rings would need every longitude: globe only
-        // on the planet Distant Horizons draws the ground out to its range: only the coarse levels stay, past it
-        if (level >= DH_COARSEST && v.onPlanet && DhCurvature.rendering()) return false;
         return v.alt < ALT[level];
     }
 
@@ -330,6 +326,7 @@ public final class PlanetView {
         List<View> views = new ArrayList<>();
         for (Planet p : planets) {
             View v = view(p, eye, cam);
+            if (v.onPlanet && DhCurvature.rendering()) continue; // the ground is Distant Horizons' here
             double d = v.space.distance(p.center()), r = p.radius();
             if (!v.onPlanet && r < d * TINY) continue; // a point of light at most: PlanetSkyRenderer
             views.add(v);
