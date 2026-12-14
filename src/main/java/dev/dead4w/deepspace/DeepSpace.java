@@ -1,0 +1,66 @@
+package dev.dead4w.deepspace;
+
+import com.mojang.logging.LogUtils;
+import com.mojang.serialization.MapCodec;
+import dev.dead4w.deepspace.network.PlanetRequestPayload;
+import dev.dead4w.deepspace.network.PlanetTilePayload;
+import dev.dead4w.deepspace.planet.LatitudeBiomeSource;
+import dev.dead4w.deepspace.planet.MarsTerrain;
+import dev.dead4w.deepspace.planet.MoonTerrain;
+import dev.dead4w.deepspace.planet.PlanetTiles;
+import net.minecraft.core.registries.Registries;
+import net.minecraft.resources.ResourceKey;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.level.biome.BiomeSource;
+import net.minecraft.world.level.levelgen.DensityFunction;
+import net.neoforged.bus.api.IEventBus;
+import net.neoforged.fml.common.Mod;
+import net.neoforged.fml.loading.FMLEnvironment;
+import net.neoforged.neoforge.network.event.RegisterPayloadHandlersEvent;
+import net.neoforged.neoforge.registries.DeferredRegister;
+import org.slf4j.Logger;
+
+/**
+ * Deep Space: planets wrapped onto spheres, a seamless real-scale solar system in sectors, asteroids as Sable
+ * sub-levels, local day and night, the sky, the loading screen, and far terrain for Distant Horizons.
+ */
+@Mod(DeepSpace.MOD_ID)
+public final class DeepSpace {
+    public static final String MOD_ID = "deep_space";
+    public static final Logger LOG = LogUtils.getLogger();
+
+    private static final DeferredRegister<MapCodec<? extends DensityFunction>> DENSITY =
+            DeferredRegister.create(Registries.DENSITY_FUNCTION_TYPE, MOD_ID);
+    private static final DeferredRegister<MapCodec<? extends BiomeSource>> BIOME_SOURCES =
+            DeferredRegister.create(Registries.BIOME_SOURCE, MOD_ID);
+
+    static {
+        DENSITY.register("moon_terrain", () -> MoonTerrain.MAP_CODEC);
+        DENSITY.register("mars_terrain", () -> MarsTerrain.MAP_CODEC);
+        BIOME_SOURCES.register("latitude", () -> LatitudeBiomeSource.CODEC);
+    }
+
+    public DeepSpace(IEventBus modBus) {
+        DENSITY.register(modBus);
+        BIOME_SOURCES.register(modBus);
+        modBus.addListener(DeepSpace::payloads);
+        dev.dead4w.deepspace.dh.DhCompat.init();
+        if (FMLEnvironment.dist.isClient()) dev.dead4w.deepspace.client.DeepSpaceClient.init(modBus);
+    }
+
+    private static void payloads(RegisterPayloadHandlersEvent e) {
+        e.registrar("1")
+                .playToServer(PlanetRequestPayload.TYPE, PlanetRequestPayload.CODEC, (p, ctx) -> {
+                    if (ctx.player() instanceof ServerPlayer sp)
+                        PlanetTiles.request(sp, ResourceKey.create(Registries.DIMENSION, p.dim()), p.tiles());
+                })
+                .playToClient(PlanetTilePayload.TYPE, PlanetTilePayload.CODEC, (p, ctx) -> {
+                    if (FMLEnvironment.dist.isClient()) dev.dead4w.deepspace.client.PlanetView.receive(p);
+                });
+    }
+
+    public static ResourceLocation id(String path) {
+        return ResourceLocation.fromNamespaceAndPath(MOD_ID, path);
+    }
+}

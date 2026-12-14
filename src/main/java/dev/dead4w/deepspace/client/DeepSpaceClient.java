@@ -1,0 +1,13 @@
+package dev.dead4w.deepspace.client;
+
+import net.neoforged.bus.api.IEventBus;
+
+/** Client-only mod-bus setup; called from {@link dev.dead4w.deepspace.DeepSpace} only on the client dist. */
+public final class DeepSpaceClient {
+    private DeepSpaceClient() {}
+
+    public static void init(IEventBus modBus) {
+        modBus.addListener(PlanetView::shaders);
+        modBus.addListener(PlanetSky::effects);
+    }
+}

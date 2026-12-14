@@ -1,0 +1,14 @@
+{
+  "type": "deep_space:mars",
+  "generator": {
+    "type": "minecraft:noise",
+    "settings": "deep_space:mars",
+    "biome_source": {
+      "type": "deep_space:latitude",
+      "planet": "deep_space:mars",
+      "main": "deep_space:mars",
+      "polar": "deep_space:mars_polar",
+      "polar_latitude": 76.0
+    }
+  }
+}

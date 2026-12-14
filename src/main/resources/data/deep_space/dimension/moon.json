@@ -1,0 +1,11 @@
+{
+  "type": "deep_space:moon",
+  "generator": {
+    "type": "minecraft:noise",
+    "settings": "deep_space:moon",
+    "biome_source": {
+      "type": "minecraft:fixed",
+      "biome": "deep_space:moon"
+    }
+  }
+}

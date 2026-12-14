@@ -1,0 +1,10 @@
+{
+  "loading.deep_space.creating": "Создание солнечной системы",
+  "loading.deep_space.joining": "Вход в солнечную систему",
+  "loading.deep_space.sun": "Солнце",
+  "loading.deep_space.spawn": "Мир у точки появления",
+  "loading.deep_space.planet.overworld": "Земля",
+  "loading.deep_space.planet.moon": "Луна",
+  "loading.deep_space.planet.mars": "Марс",
+  "loading.deep_space.terrain": "Местность вокруг"
+}

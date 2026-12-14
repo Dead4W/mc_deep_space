@@ -1,0 +1,34 @@
+{
+  "required": true,
+  "minVersion": "0.8",
+  "package": "dev.dead4w.deepspace.mixin",
+  "plugin": "dev.dead4w.deepspace.mixin.DeepSpaceMixinPlugin",
+  "compatibilityLevel": "JAVA_21",
+  "mixins": [
+    "MinecraftServerAccessor",
+    "ChunkMapMixin",
+    "RandomStateMixin",
+    "SpaceChunkSaveMixin",
+    "LevelLocalSunMixin",
+    "MobSunBurnMixin",
+    "PhantomSpawnerMixin",
+    "ServerLevelLocalSkyMixin",
+    "BlockEntityLocalSkyMixin",
+    "ServerLevelSleepMixin",
+    "FastFlightChunksMixin",
+    "PlayerChunkLoadMixin",
+    "ChunkSurfaceAsyncMixin",
+    "ChunkUnloadSpinMixin",
+    "sable.SableMoveBlocksMixin",
+    "sable.SableSectorPhysicsMixin",
+    "sable.SableSpaceGravityMixin"
+  ],
+  "injectors": {
+    "defaultRequire": 1
+  },
+  "client": [
+    "client.ClientLevelSkyMixin",
+    "client.SeamlessTransitionMixin",
+    "dh.DhCurvatureMixin"
+  ]
+}

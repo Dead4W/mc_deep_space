@@ -1,0 +1,23 @@
+{
+  "dimension": "deep_space:moon",
+  "priority": 2000,
+  "universal_drag": 0.0,
+  "base_gravity": [
+    0.0,
+    -2.75,
+    0.0
+  ],
+  "base_pressure": 0.0,
+  "pressure_function": [
+    {
+      "altitude": -64.0,
+      "value": 0.0,
+      "slope": 0.0
+    },
+    {
+      "altitude": 1000.0,
+      "value": 0.0,
+      "slope": 0.0
+    }
+  ]
+}

@@ -1,0 +1,53 @@
+{
+  "dimension": "deep_space:mars",
+  "priority": 2000,
+  "universal_drag": 0.03,
+  "base_gravity": [
+    0.0,
+    -9.9,
+    0.0
+  ],
+  "base_pressure": 1.0,
+  "pressure_function": [
+    {
+      "altitude": -64.0,
+      "value": 0.13,
+      "slope": 0.0
+    },
+    {
+      "altitude": -42.0,
+      "value": 0.13,
+      "slope": -0.0001535
+    },
+    {
+      "altitude": 63.0,
+      "value": 0.1,
+      "slope": -0.00025
+    },
+    {
+      "altitude": 200.0,
+      "value": 0.071,
+      "slope": -0.0001775
+    },
+    {
+      "altitude": 400.0,
+      "value": 0.04306,
+      "slope": -0.0001077
+    },
+    {
+      "altitude": 700.0,
+      "value": 0.02034,
+      "slope": -8.47e-05
+    },
+    {
+      "altitude": 850.0,
+      "value": 0.00699,
+      "slope": -6.41e-05
+    },
+    {
+      "altitude": 1000.0,
+      "value": 0.0,
+      "slope": -1.61e-05
+    }
+  ]
+}
