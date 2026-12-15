@@ -2,6 +2,13 @@
 
 A NeoForge 1.21.1 mod: seamless space for Minecraft.
 
+| | |
+|---|---|
+| ![The Earth from orbit at dusk, its air glowing blue at the rim, the Sun beside it](docs/screenshots/deep_space_1.jpg) | ![Night over the sea: 3D clouds lit faintly, the Moon and stars between them](docs/screenshots/deep_space_2.jpg) |
+| *The Earth from orbit, the Sun beside it* | *Night clouds over the sea, the Moon between them* |
+| ![High over the curved Earth at night, cloud towers on the horizon](docs/screenshots/deep_space_3.jpg) | ![The night sky from space: the Moon's crescent and the stars](docs/screenshots/deep_space_4.jpg) |
+| *Cloud towers over the curved horizon, from high up* | *The Moon's crescent among the stars* |
+
 - **Planets are spheres.** The Overworld, the Moon and Mars are wrapped onto globes. Longitude loops, and walking over a pole brings you down the other side. Terrain noise is sampled on the sphere, so the seam and the poles match by construction.
 - **Seamless space.** Climb to y 30 000 × the planet's gravity in g (the Earth 30 000, Mars ≈ 11 400, the Moon ≈ 5 000; the air runs out a few thousand blocks up) and you are in space, above the same point of the globe. You come out a little higher (1.2 × that height), and coming down you land at 0.8 × it, so a crossing is never undone at once. Your velocity and the planet's spin come with you, and there is no loading screen. Ships (Sable sub-levels), players and mobs all move across.
 - **A real solar system, at real scale.** 1 block ≈ 38 m, and every distance is the real one, as is the size of the Sun (695 700 km). The planets' maps are real size too (the Earth's x runs within ±524 288, so Sable stays precise), but in space each planet is 3 times bigger: its map is its globe scaled down 3 times, so a block of the map is 3 blocks of space, and from a height over the map the planet looks as from 3 times that height over its globe. Speeds are scaled the same way when you cross. Gravity is the real one: 1 g, the Moon 0.165 g, Mars 0.38 g.
