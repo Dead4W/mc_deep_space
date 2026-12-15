@@ -93,7 +93,7 @@ public final class SystemLoadingScreen {
             stages.add(sunStage(scene));
             int spawn = Mth.clamp(chunks.getProgress(), 0, 100);
             boolean mapsBegun = GenProgress.of(Planet.OVERWORLD) != null;
-            stages.add(new Stage(Component.translatable("loading.deep_space.spawn"), mapsBegun ? 1 : spawn / 100f, null));
+            stages.add(new Stage(Component.translatable("loading.deep_space.spawn"), mapsBegun ? 1 : SingleplayerStartup.spawnProgress(spawn / 100f), null));
             for (Planet p : Planet.ordered()) {
                 int[] c = GenProgress.of(p);
                 stages.add(new Stage(name(p), c == null ? 0 : c[1] == 0 ? 1 : (float) c[0] / c[1], p));

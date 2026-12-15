@@ -25,16 +25,6 @@ public final class DhCompat {
                 Planet planet = Planet.of(level.dimension());
                 if (planet == null) return;
                 var result = DhApi.worldGenOverrides.registerWorldGeneratorOverride(wrapper, new PlanetLodGenerator(wrapper, level, planet));
-                if (result.success) {
-                    // our generator samples on DH's own threads, not the server's: a busy server is no reason to wait
-                    // (DH pauses its world gen whenever the server falls behind; not saved to the user's config)
-                    try {
-                        com.seibel.distanthorizons.core.config.Config.Common.WorldGenerator.limitIfServerUnhealthy
-                                .setApiValue(false, DeepSpace.MOD_ID);
-                    } catch (Throwable t) {
-                        DeepSpace.LOG.warn("Distant Horizons: could not keep world gen running on a busy server", t);
-                    }
-                }
                 if (result.success) DeepSpace.LOG.info("Distant Horizons: planet LOD generator for {}", level.dimension().location());
                 else DeepSpace.LOG.warn("Distant Horizons: could not set the planet LOD generator for {}: {}",
                         level.dimension().location(), result.message);

@@ -216,7 +216,7 @@ public final class PlanetTiles {
 
         // finer tiles: a few low-priority threads, as clients ask
         running = true;
-        int threads = Math.max(2, Runtime.getRuntime().availableProcessors() - 2);
+        int threads = Math.clamp(Runtime.getRuntime().availableProcessors() / 8, 1, 4);
         for (int i = 0; i < threads; i++) {
             Thread t = new Thread(PlanetTiles::work, "deep_space planet tiles #" + i);
             t.setDaemon(true);
@@ -320,6 +320,14 @@ public final class PlanetTiles {
         }
     }
 
+    /** Same quart alignment and quantization as Climate.Sampler.sample, skipping the five unused fields. */
+    public static int baseHeight(Climate.Sampler sampler, int qx, int sea, int qz) {
+        var at = new DensityFunction.SinglePointContext(QuartPos.toBlock(qx),
+                QuartPos.toBlock(QuartPos.fromBlock(sea)), QuartPos.toBlock(qz));
+        long depth = Climate.quantizeCoord((float) sampler.depth().compute(at));
+        return Math.round(sea + 128 * Climate.unquantizeCoord(depth));
+    }
+
     /** Samples the climate (and our terrain functions): thread-safe, the same calls world generation makes. */
     static Tile compute(Key k) {
         ServerLevel level = server.getLevel(k.dim());
@@ -352,8 +360,7 @@ public final class PlanetTiles {
                 if (y == Integer.MIN_VALUE && source instanceof MultiNoiseBiomeSource multi) {
                     // depth at sea level → base height; the biome is then read at that height (at the surface, not
                     // a cave biome under a mountain)
-                    Climate.TargetPoint at = sampler.sample(qx, QuartPos.fromBlock(sea), qz);
-                    y = (int) Math.round(sea + 128 * Climate.unquantizeCoord(at.depth()));
+                    y = baseHeight(sampler, qx, sea, qz);
                     y = Math.max(level.getMinBuildHeight(), Math.min(level.getMaxBuildHeight() - 1, y));
                     biome = multi.getNoiseBiome(sampler.sample(qx, QuartPos.fromBlock(Math.max(y, sea)), qz));
                 } else {

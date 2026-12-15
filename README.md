@@ -21,6 +21,12 @@ A NeoForge 1.21.1 mod: seamless space for Minecraft.
 - **Fast spectators.** In spectator mode each notch of the scroll wheel changes the flying speed by 25%, up to 200 (1000 times vanilla's top of 0.2). The server lets spectators and flying creative players move as fast as they like.
 - **Far terrain for Distant Horizons**, sampled straight from the planets' terrain functions, the way [Instant Horizons](https://github.com/thepwnshop/instant-horizons) does it for vanilla worlds. See below.
 
+## Single-player startup
+
+When creating a world, the loading screen includes generation and the first region save for a square around spawn. Its radius defaults to the smaller of 12 chunks and the render distance. Set the JVM option `-Ddeep_space.spawnRadius=6` to reduce the radius or `-Ddeep_space.spawnRadius=0` to skip this extra work. Existing worlds and dedicated servers skip it. The spawn chunk game rule stays unchanged.
+
+For the first 2,400 ticks of a single-player session, Deep Space limits Distant Horizons to a quarter of the logical processors (at least one thread), respecting lower settings and existing API overrides. The limit is released on timeout or exit. Distant Horizons keeps its own server health checks and writes its terrain cache during play. Fine planet tiles use one to four background workers.
+
 ## Far terrain (Distant Horizons)
 
 On each planet, Deep Space replaces Distant Horizons' world generator with its own (`dev.dead4w.deepspace.dh`). It generates no chunks.

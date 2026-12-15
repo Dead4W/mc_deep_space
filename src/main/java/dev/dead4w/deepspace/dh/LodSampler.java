@@ -3,6 +3,7 @@ package dev.dead4w.deepspace.dh;
 import dev.dead4w.deepspace.planet.MarsTerrain;
 import dev.dead4w.deepspace.planet.MoonTerrain;
 import dev.dead4w.deepspace.planet.Planet;
+import dev.dead4w.deepspace.planet.PlanetTiles;
 import net.minecraft.core.Holder;
 import net.minecraft.core.QuartPos;
 import net.minecraft.server.level.ServerLevel;
@@ -76,8 +77,7 @@ public final class LodSampler {
     /** First guess from the climate: depth 0 is the base height, 1 is 128 blocks below it. */
     private int guess(int x, int z) {
         if (source instanceof MultiNoiseBiomeSource) {
-            Climate.TargetPoint at = sampler.sample(QuartPos.fromBlock(x), QuartPos.fromBlock(sea), QuartPos.fromBlock(z));
-            return clampY((int) Math.round(sea + 128 * Climate.unquantizeCoord(at.depth())));
+            return clampY(PlanetTiles.baseHeight(sampler, QuartPos.fromBlock(x), sea, QuartPos.fromBlock(z)));
         }
         return sea;
     }
