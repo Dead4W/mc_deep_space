@@ -23,7 +23,7 @@ A NeoForge 1.21.1 mod: seamless space for Minecraft.
 
 ## Single-player startup
 
-When creating a world, the loading screen includes generation and the first region save for a square around spawn. Its radius defaults to the smaller of 12 chunks and the render distance. Set the JVM option `-Ddeep_space.spawnRadius=6` to reduce the radius or `-Ddeep_space.spawnRadius=0` to skip this extra work. Existing worlds and dedicated servers skip it. The spawn chunk game rule stays unchanged.
+When creating a world, the loading screen includes generation and the first region save for a square around spawn. Its radius defaults to the render distance plus one ring of neighbours, capped at 16 chunks. Set the JVM option `-Ddeep_space.spawnRadius=6` to reduce the radius or `-Ddeep_space.spawnRadius=0` to skip this extra work. Existing worlds and dedicated servers skip it. The spawn chunk game rule stays unchanged.
 
 Distant Horizons uses its configured thread count from startup, keeps its own server health checks and writes its terrain cache during play. Fine planet tiles use one to four background workers.
 

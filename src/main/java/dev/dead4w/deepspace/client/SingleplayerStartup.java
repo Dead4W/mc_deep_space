@@ -30,8 +30,9 @@ final class SingleplayerStartup {
         radius = 0;
         progress = -1;
         if (!server.isSingleplayer() || server.getWorldData().overworldData().isInitialized()) return;
-        radius = Math.min(Minecraft.getInstance().options.renderDistance().get(),
-                Integer.getInteger("deep_space.spawnRadius", 12));
+        // The outer ring supplies neighbours so the last visible chunks can finish post-processing.
+        int view = Minecraft.getInstance().options.renderDistance().get();
+        radius = Math.min(view + 1, Integer.getInteger("deep_space.spawnRadius", 16));
         if (radius > 0) progress = 0;
     }
 
