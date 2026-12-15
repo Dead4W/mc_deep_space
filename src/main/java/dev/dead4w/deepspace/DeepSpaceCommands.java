@@ -33,6 +33,14 @@ public final class DeepSpaceCommands {
                 IntegerArgumentType.getInteger(c, "radius"), load));
     }
 
+    private static int eclipse(CommandContext<CommandSourceStack> c, boolean solar, int lead) {
+        return eclipse(c, solar, lead, false);
+    }
+
+    private static int eclipse(CommandContext<CommandSourceStack> c, boolean solar, int lead, boolean zenith) {
+        return send(c, PlanetDebug.goToEclipse(c.getSource().getLevel(), solar, lead, zenith, c.getSource().getPlayer()));
+    }
+
     @SubscribeEvent
     public static void register(RegisterCommandsEvent e) {
         e.getDispatcher().register(Commands.literal("deepspace").requires(s -> s.hasPermission(2))
@@ -60,6 +68,19 @@ public final class DeepSpaceCommands {
                         })))
                         // local time of day by place
                         .then(Commands.literal("sun").executes(c -> send(c, PlanetDebug.sun(c.getSource().getLevel()))))
+                        // where the bodies are: distances, the Moon's phase, the season, sizes
+                        .then(Commands.literal("bodies").executes(c -> send(c, PlanetDebug.bodies(c.getSource().getLevel()))))
+                        // the next eclipses; "solar"/"lunar": the clock set to a game hour (or [lead] ticks) before the
+                        // next one; a player running it for a solar one is put where it is seen, looking at the sun
+                        .then(Commands.literal("eclipse").executes(c -> send(c, PlanetDebug.eclipses()))
+                                .then(Commands.literal("solar").executes(c -> eclipse(c, true, 1000))
+                                        // the total one of the next ten years with the sun highest, at its greatest
+                                        .then(Commands.literal("zenith").executes(c -> eclipse(c, true, 0, true)))
+                                        .then(Commands.argument("lead", IntegerArgumentType.integer(0, 24000)).executes(c ->
+                                                eclipse(c, true, IntegerArgumentType.getInteger(c, "lead")))))
+                                .then(Commands.literal("lunar").executes(c -> eclipse(c, false, 1000))
+                                        .then(Commands.argument("lead", IntegerArgumentType.integer(0, 24000)).executes(c ->
+                                                eclipse(c, false, IntegerArgumentType.getInteger(c, "lead"))))))
                         // asteroids near here (space) and the nearest field
                         .then(Commands.literal("asteroids").executes(c -> {
                             var level = c.getSource().getLevel();

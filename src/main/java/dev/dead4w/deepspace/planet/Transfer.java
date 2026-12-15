@@ -24,9 +24,10 @@ import java.util.List;
 
 /**
  * Planet ↔ space (PLAN.md 6.3, S3). Above a planet's {@link Planet#spaceY} its map gives way to space: ships,
- * players and anything else are moved into {@code deep_space:space} at the same point of the globe, turned from the
- * map's local frame (east, up, south) into space. Coming down within {@code spaceY - 64} of a planet takes them to
- * the planet's map at the column under them.
+ * players and anything else are moved into the planet's own space ({@link Space}) at the same point of the globe,
+ * turned from the map's local frame (east, up, south) into space. Coming down below {@code spaceY} of a planet
+ * takes them to the planet's map at the column under them. In space they are carried into the next sector, and into
+ * another body's space when they cross its sphere of influence.
  */
 @EventBusSubscriber(modid = DeepSpace.MOD_ID)
 public final class Transfer {
@@ -34,16 +35,22 @@ public final class Transfer {
 
     private static final boolean SABLE = net.neoforged.fml.ModList.get().isLoaded("sable");
 
-    /** Where to: the level, the position there, and the turn from this level's frame into that one. */
     /**
      * Where to: the level, the position there, the turn from this level's frame into that one, and what is added to
      * the (turned) motion there: {@code push} blocks/tick and {@code spin} radians/tick. Planets turn
      * ({@link Planet#spin}): what stands on the ground moves with it, so leaving a planet keeps the ground's speed
-     * (≈ 870 blocks/s on the Overworld's equator) and coming down one has to match it.
+     * (≈ 2 600 blocks/s of space on the Overworld's equator) and coming down one has to match it. {@code scale}: a
+     * block here is this many blocks there ({@link Planet#SIZE} going up from a map, its inverse coming down), so
+     * speeds scale by it; {@code push} is in blocks there.
      */
-    public record Target(ServerLevel level, Vector3d pos, Quaterniond turn, Vector3d push, Vector3d spin) {
+    public record Target(ServerLevel level, Vector3d pos, Quaterniond turn, Vector3d push, Vector3d spin, double scale) {
         Target(ServerLevel level, Vector3d pos, Quaterniond turn) {
-            this(level, pos, turn, new Vector3d(), new Vector3d());
+            this(level, pos, turn, new Vector3d(), new Vector3d(), 1);
+        }
+
+        /** A velocity here (blocks/tick or /s, as {@code push} is given) as it is there. */
+        public Vector3d velocity(Vector3dc v, double pushUnit) {
+            return turn.transform(new Vector3d(v)).mul(scale).add(new Vector3d(push).mul(pushUnit));
         }
     }
 
@@ -53,8 +60,8 @@ public final class Transfer {
     }
 
     /**
-     * The rule of a level: leaving a planet upwards (into the space sector above), falling onto a planet from space,
-     * or crossing into the next sector of space; null elsewhere.
+     * The rule of a level: leaving a planet upwards (into the sector of its space above), falling onto a planet from
+     * its space, or crossing into the next sector or another body's space; null elsewhere.
      */
     public static @Nullable Rule rule(ServerLevel level) {
         var server = level.getServer();
@@ -63,27 +70,33 @@ public final class Transfer {
             return p -> {
                 if (p.y() <= planet.spaceY()) return null;
                 Quaterniond turn = new Quaterniond().setFromNormalized(planet.frame(p.x(), p.z()));
-                Vector3d g = planet.toSpace(p.x(), p.y(), p.z());
-                var key = Space.sectorOf(g);
+                // a margin above the crossing (Planet.ENTRY_UP), so the way down is not taken at once
+                Vector3d g = planet.toSpace(p.x(), Math.max(p.y(), planet.spaceY() * Planet.ENTRY_UP), p.z());
+                var key = Space.sectorOf(planet, g);
                 return new Target(SpaceSectors.level(server, key), Space.toLocal(key, g), turn, planet.groundVelocity(g),
-                        new Vector3d(0, planet.omega(), 0));
+                        planet.omegaVec(), Planet.SIZE);
             };
         }
         if (!Space.is(level)) return null;
         var here = level.dimension();
+        Planet frame = Space.frame(here);
         return p -> {
             Vector3d g = Space.toGlobal(here, p);
-            for (Planet pl : Planet.all()) {
-                if (pl.altitudeY(g) >= pl.spaceY() - Planet.ENTRY_DROP) continue;
-                ServerLevel there = server.getLevel(pl.dimension());
-                if (there == null) continue;
-                Vector3d m = pl.fromSpace(g);
-                Quaterniond turn = new Quaterniond().setFromNormalized(pl.frame(m.x, m.z)).conjugate();
-                return new Target(there, m, turn, turn.transform(pl.groundVelocity(g)).negate(),
-                        turn.transform(new Vector3d(0, -pl.omega(), 0)));
+            // landing: only on the body whose space this is (any other lies inside a sphere of its own)
+            if (frame != null && frame.altitudeY(g) < frame.spaceY()) {
+                ServerLevel there = server.getLevel(frame.dimension());
+                if (there != null) {
+                    Vector3d m = frame.fromSpace(g);
+                    m.y = Math.min(m.y, frame.spaceY() * Planet.ENTRY_DOWN); // a margin below the crossing
+                    Quaterniond turn = new Quaterniond().setFromNormalized(frame.frame(m.x, m.z)).conjugate();
+                    return new Target(there, m, turn, turn.transform(frame.groundVelocity(g)).negate().div(Planet.SIZE),
+                            turn.transform(frame.omegaVec().negate()), 1 / Planet.SIZE);
+                }
             }
-            if (!Space.outside(p.x(), p.z())) return null;
-            var key = Space.sectorOf(g);
+            // into another body's space (the velocity kept as it was in this one), or the next sector of this one
+            Planet to = Space.frameAt(g, frame);
+            if (to == frame && !Space.outside(p.x(), p.z())) return null;
+            var key = Space.sectorOf(to, g);
             if (key.equals(here)) return null;
             return new Target(SpaceSectors.level(server, key), Space.toLocal(key, g), new Quaterniond());
         };
@@ -102,7 +115,7 @@ public final class Transfer {
         if (g == null) return;
         boolean space = Space.is(le.level());
         // flying into the sun burns
-        if (space && le.tickCount % 10 == 0
+        if (space && le.tickCount % 10 == 0 && Space.frame(le.level().dimension()) == null
                 && Space.toGlobal(le.level().dimension(), le.getX(), le.getY(), le.getZ()).length() < Sun.RADIUS * 1.01) {
             le.igniteForSeconds(10);
             le.hurt(le.damageSources().inFire(), 40);
@@ -112,7 +125,7 @@ public final class Transfer {
             Vector3d a = SpaceGravity.at(Space.toGlobal(le.level().dimension(), le.getX(), le.getY(), le.getZ()), new Vector3d()).mul(0.08 / SpaceGravity.G0);
             if (a.lengthSquared() > 0) le.setDeltaMovement(le.getDeltaMovement().add(a.x, a.y, a.z));
         }
-        // vanilla gravity scaled to the planet's (Moon ¼ g), none in space; plus the vertical part of extra
+        // vanilla gravity scaled to the planet's (the Moon 0.165 g), none in space; plus the vertical part of extra
         // gravity (DeepSpaceHooks, e.g. gravity generators): a field pulling down adds, one pulling up takes away — Minecraft has only one "down"
         Planet planet = Planet.of(le.level().dimension());
         double natural = space ? 0 : planet != null ? planet.gravity() : SpaceGravity.G0;
@@ -131,6 +144,37 @@ public final class Transfer {
     @SubscribeEvent
     public static void clock(net.neoforged.neoforge.event.tick.ServerTickEvent.Pre e) {
         Planet.serverTime(e.getServer().overworld().getDayTime());
+    }
+
+    /**
+     * A player's motion is the client's: the server's {@code getDeltaMovement} of a player is stale (zero for a
+     * flying one). So it is measured here from where the client puts the player, tick by tick (smoothed: moves come
+     * in bursts), and carried over from that.
+     */
+    private record Track(ResourceKey<Level> level, Vec3 pos, Vec3 vel) {}
+
+    private static final java.util.Map<java.util.UUID, Track> TRACKS = new java.util.HashMap<>();
+
+    @SubscribeEvent
+    public static void track(net.neoforged.neoforge.event.tick.ServerTickEvent.Post e) {
+        java.util.Set<java.util.UUID> seen = new java.util.HashSet<>();
+        for (ServerPlayer p : e.getServer().getPlayerList().getPlayers()) {
+            seen.add(p.getUUID());
+            Track t = TRACKS.get(p.getUUID());
+            Vec3 pos = p.position(), vel = Vec3.ZERO;
+            if (t != null && t.level == p.level().dimension()) vel = t.vel.scale(0.5).add(pos.subtract(t.pos).scale(0.5));
+            TRACKS.put(p.getUUID(), new Track(p.level().dimension(), pos, vel));
+        }
+        TRACKS.keySet().retainAll(seen);
+    }
+
+    /** The player's velocity now (blocks/tick), as measured; else the entity's own. */
+    static Vec3 velocity(Entity e) {
+        if (!(e instanceof ServerPlayer)) return e.getDeltaMovement();
+        Track t = TRACKS.get(e.getUUID());
+        if (t == null || t.level != e.level().dimension()) return e.getDeltaMovement();
+        // the latest step counts as much as the smoothed past
+        return t.vel.scale(0.5).add(e.position().subtract(t.pos).scale(0.5));
     }
 
     @SubscribeEvent
@@ -154,7 +198,7 @@ public final class Transfer {
         }
         for (Entity en : moving) {
             Target t = rule.target(new Vector3d(en.getX(), en.getY(), en.getZ()));
-            if (t != null) teleport(en, t.level(), t.pos(), t.turn(), t.push());
+            if (t != null) teleport(en, t.level(), t.pos(), t.turn(), t.push(), t.scale());
         }
     }
 
@@ -163,22 +207,28 @@ public final class Transfer {
      * cannot roll: only where it looks is kept).
      */
     public static void teleport(Entity e, ServerLevel to, Vector3dc pos, Quaterniond turn) {
-        teleport(e, to, pos, turn, new Vector3d());
+        teleport(e, to, pos, turn, new Vector3d(), 1);
     }
 
-    /** As above, {@code push} (blocks/tick) added to the turned motion. */
-    public static void teleport(Entity e, ServerLevel to, Vector3dc pos, Quaterniond turn, Vector3dc push) {
+    /** As above, the motion scaled by {@code scale} (blocks here → there), then {@code push} (blocks/tick there) added. */
+    public static void teleport(Entity e, ServerLevel to, Vector3dc pos, Quaterniond turn, Vector3dc push, double scale) {
         Vec3 look = e.getLookAngle();
         Vector3d l = turn.transform(new Vector3d(look.x, look.y, look.z));
         float yaw = (float) (Mth.atan2(-l.x, l.z) * Mth.RAD_TO_DEG);
         float pitch = (float) (-Math.asin(Mth.clamp(l.y, -1, 1)) * Mth.RAD_TO_DEG);
-        Vec3 v0 = e.getDeltaMovement();
-        Vector3d v = turn.transform(new Vector3d(v0.x, v0.y, v0.z)).add(push);
+        Vec3 v0 = velocity(e);
+        Vector3d v = turn.transform(new Vector3d(v0.x, v0.y, v0.z)).mul(scale);
+        // a flying player (spectator, creative) has no inertia: vanilla flight brakes to the keys held within a
+        // second. The ground's speed (thousands of blocks/s) would be a lurch of a thousand blocks, then a stop; so
+        // they keep only their own speed, turned into the new level's axes.
+        boolean flying = e instanceof net.minecraft.world.entity.player.Player pl && pl.getAbilities().flying;
+        if (!flying) v.add(push);
         Vec3 vel = new Vec3(v.x, v.y, v.z);
         Vec3 at = new Vec3(pos.x(), pos.y(), pos.z());
         if (e.level() == to) {
             e.teleportTo(at.x, at.y, at.z);
             e.setDeltaMovement(vel);
+            if (e instanceof ServerPlayer sp) sp.connection.send(new dev.dead4w.deepspace.network.PlayerMotionPayload(vel.x, vel.y, vel.z));
             return;
         }
         Entity moved = e.changeDimension(new DimensionTransition(to, at, vel, yaw, pitch, DimensionTransition.DO_NOTHING));
@@ -187,7 +237,8 @@ public final class Transfer {
                 String.format(java.util.Locale.ROOT, "%.1f", vel.length() * 20));
         if (moved instanceof ServerPlayer pl) {
             pl.setDeltaMovement(vel);
-            pl.hurtMarked = true; // send the velocity to the client
+            // to the client, after its respawn in the new level (vanilla's motion packet would clamp it to 78 blocks/s)
+            pl.connection.send(new dev.dead4w.deepspace.network.PlayerMotionPayload(vel.x, vel.y, vel.z));
         }
     }
 }

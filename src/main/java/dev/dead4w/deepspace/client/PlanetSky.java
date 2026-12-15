@@ -34,6 +34,30 @@ public final class PlanetSky {
         return (float) Math.min(1, Math.sqrt(dev.dead4w.deepspace.planet.Air.thinning(p, y) * p.air()));
     }
 
+    private static double eclipseAt = Double.NaN;
+    private static float eclipseSun = 1;
+
+    /** Share of the sun's disc the camera sees now (less in a solar eclipse); once per frame. */
+    public static float sunVisible(Level level) {
+        double t = Planet.time();
+        if (t != eclipseAt) {
+            eclipseAt = t;
+            var cam = Minecraft.getInstance().gameRenderer.getMainCamera().getPosition();
+            var eye = PlanetView.eye((net.minecraft.client.multiplayer.ClientLevel) level, cam);
+            eclipseSun = (float) dev.dead4w.deepspace.planet.Sun.visible(eye.space(), eye.home());
+        }
+        return eclipseSun;
+    }
+
+    /**
+     * Daylight left in an eclipse: the eye hardly notices a partial one; only the last few per cent of the sun's disc
+     * going makes dusk, and totality is night with stars.
+     */
+    public static float daylight(Level level) {
+        float v = sunVisible(level);
+        return v >= 0.15f ? 1 : 0.03f + 0.97f * (v / 0.15f) * (v / 0.15f);
+    }
+
     /** Vanilla terrain fog matched to the far planet's haze (the chunks' edge must not show a wall of fog). */
     @SubscribeEvent
     static void fog(ViewportEvent.RenderFog e) {
@@ -61,6 +85,12 @@ public final class PlanetSky {
     /** Our sky ({@link PlanetSkyRenderer}) for the Overworld, Moon/Mars ({@code deep_space:planet}, no clouds) and space. */
     public static void effects(RegisterDimensionSpecialEffectsEvent e) {
         e.register(BuiltinDimensionTypes.OVERWORLD_EFFECTS, new DimensionSpecialEffects.OverworldEffects() {
+            /** Not vanilla's clouds: ours, 3 000 blocks up ({@link Clouds}). */
+            @Override
+            public float getCloudHeight() {
+                return Float.NaN;
+            }
+
             @Override
             public boolean renderSky(ClientLevel level, int ticks, float partialTick, Matrix4f modelView, Camera camera,
                                      Matrix4f projection, boolean isFoggy, Runnable setupFog) {

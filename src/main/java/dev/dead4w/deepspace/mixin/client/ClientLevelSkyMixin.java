@@ -8,7 +8,7 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
-/** Sky darkens with height, stars show by day up high (PLAN.md 6.3, S5). */
+/** Sky darkens with height and in a solar eclipse, stars show by day up high (PLAN.md 6.3, S5). */
 @Mixin(ClientLevel.class)
 public abstract class ClientLevelSkyMixin {
     /**
@@ -27,13 +27,24 @@ public abstract class ClientLevelSkyMixin {
 
     @Inject(method = "getSkyColor", at = @At("RETURN"), cancellable = true)
     private void deep_space$thinSky(Vec3 pos, float partialTick, CallbackInfoReturnable<Vec3> cir) {
-        float k = PlanetSky.skyLeft((ClientLevel) (Object) this);
+        ClientLevel self = (ClientLevel) (Object) this;
+        float k = PlanetSky.skyLeft(self) * PlanetSky.daylight(self);
         if (k < 1) cir.setReturnValue(cir.getReturnValue().scale(k));
     }
 
     @Inject(method = "getStarBrightness", at = @At("RETURN"), cancellable = true)
     private void deep_space$daytimeStars(float partialTick, CallbackInfoReturnable<Float> cir) {
-        float k = PlanetSky.skyLeft((ClientLevel) (Object) this);
+        ClientLevel self = (ClientLevel) (Object) this;
+        float k = PlanetSky.skyLeft(self) * PlanetSky.daylight(self);
         if (k < 1) cir.setReturnValue(Math.max(cir.getReturnValue(), (1 - k) * (1 - k)));
+    }
+
+    /** The light of the sky (the lightmap) fades in a solar eclipse as the sky does. */
+    @Inject(method = "getSkyDarken", at = @At("RETURN"), cancellable = true)
+    private void deep_space$eclipseLight(float partialTick, CallbackInfoReturnable<Float> cir) {
+        ClientLevel self = (ClientLevel) (Object) this;
+        if (dev.dead4w.deepspace.planet.Planet.of(self.dimension()) == null) return;
+        float k = PlanetSky.daylight(self);
+        if (k < 1) cir.setReturnValue(0.2f + (cir.getReturnValue() - 0.2f) * k);
     }
 }

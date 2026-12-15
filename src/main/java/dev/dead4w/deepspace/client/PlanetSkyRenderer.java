@@ -28,7 +28,10 @@ import java.lang.Math;
 public final class PlanetSkyRenderer {
     private PlanetSkyRenderer() {}
 
-    private static VertexBuffer dome, stars;
+    /** The dome; the stars seen through air (to magnitude 6); the fainter ones and the Milky Way, seen from space. */
+    private static VertexBuffer dome, stars, faintStars;
+    /** The stars' shader: dimmed round the sun ({@code stars.vsh}); registered with PlanetView's. */
+    static net.minecraft.client.renderer.ShaderInstance starShader;
 
     /** Space directions → the viewer's world axes (identity in space). */
     static Matrix3d spaceToWorld(ClientLevel level, Vec3 cam) {
@@ -100,9 +103,13 @@ public final class PlanetSkyRenderer {
         float air = PlanetSky.skyLeft(level); // a hazy halo in the air, a tighter glare in space
         RenderSystem.setShader(GameRenderer::getPositionColorShader);
         RenderSystem.setShaderColor(1, 1, 1, 1);
-        glow(ps, tess, sun, Math.max(disc * 40, 30), 1f, 0.88f, 0.66f, (0.10f + 0.12f * air) * clear);
-        glow(ps, tess, sun, Math.max(disc * 9, 8), 1f, 0.94f, 0.80f, 0.55f * clear);
-        glow(ps, tess, sun, Math.max(disc * 2.5f, 2.2f), 1f, 0.98f, 0.92f, 0.95f * clear);
+        // in a solar eclipse the glare goes with the hidden disc (the Moon itself is drawn over the disc after the
+        // sky, PlanetView), and at totality the corona is left: a pale ring a few sun radii wide
+        float vis = PlanetSky.sunVisible(level), glare = vis * vis;
+        glow(ps, tess, sun, Math.max(disc * 40, 30), 1f, 0.88f, 0.66f, (0.10f + 0.12f * air) * clear * glare);
+        glow(ps, tess, sun, Math.max(disc * 9, 8), 1f, 0.94f, 0.80f, 0.55f * clear * glare);
+        glow(ps, tess, sun, Math.max(disc * 2.5f, 2.2f), 1f, 0.98f, 0.92f, 0.95f * clear * vis);
+        if (vis < 0.2f) glow(ps, tess, sun, Math.max(disc * 3.5f, 2.2f), 0.85f, 0.9f, 1f, 0.6f * clear * (1 - vis / 0.2f));
         disc(ps, tess, sun, Math.max(disc, 0.6f), clear);
 
         // planets too far for a globe (PlanetView.TINY): points of light, as Mars from the Overworld
@@ -119,15 +126,33 @@ public final class PlanetSkyRenderer {
         }
 
         // the stars: fixed in space, turning with the sun
+        // through air the ones a dark night shows (to magnitude 6), a little dimmed, and a hint of the Milky Way; above
+        // it all of them. Vanilla's star brightness is at most 0.5 at night (1 in space, ClientLevelSkyMixin): 0.5 is full
         float bright = level.getStarBrightness(partialTick) * clear;
         if (bright > 0) {
             ps.pushPose();
             Matrix3d starsToWorld = new Matrix3d(toWorld); // fixed in space: the planet turns under them
             ps.mulPose(new Matrix4f().set3x3(PlanetView.f(starsToWorld)));
-            RenderSystem.setShaderColor(bright, bright, bright, bright);
             FogRenderer.setupNoFog();
+            var shader = starShader != null ? starShader : GameRenderer.getPositionColorShader();
+            if (starShader != null) {
+                // the sun's glare outshines the stars round it: gone in its core, back past its halo
+                Vector3d s = starsToWorld.transformTranspose(new Vector3d(sun));
+                starShader.safeGetUniform("SunDir").set((float) s.x, (float) s.y, (float) s.z);
+                double core = Math.atan(Math.max(disc * 9, 8) / 100.0), halo = Math.atan(Math.max(disc * 40, 30) / 100.0);
+                starShader.safeGetUniform("Glare").set(glare * clear, (float) core, (float) (halo * 1.5));
+            }
+            float vac = 1 - air;
+            float night = Math.min(1, bright * 2);
+            RenderSystem.setShaderColor(1, 1, 1, night * (1 - 0.2f * air));
             stars.bind();
-            stars.drawWithShader(ps.last().pose(), projection, GameRenderer.getPositionShader());
+            stars.drawWithShader(ps.last().pose(), projection, shader);
+            float faint = night * (0.3f + 0.7f * vac * vac);
+            if (faint > 0.01f) {
+                RenderSystem.setShaderColor(1, 1, 1, faint);
+                faintStars.bind();
+                faintStars.drawWithShader(ps.last().pose(), projection, shader);
+            }
             VertexBuffer.unbind();
             setupFog.run();
             ps.popPose();
@@ -220,24 +245,99 @@ public final class PlanetSkyRenderer {
         dome.bind();
         dome.upload(bb.buildOrThrow());
 
-        // more stars than vanilla's 1500: there is no air to hide them in space
+        // the stars, in space axes (the ecliptic: Orbit.direction), as a real sky has them: many more faint than
+        // bright (≈ 2.8 times as many per magnitude), coloured by temperature, round soft points, the fainter ones
+        // crowding into the Milky Way along the galactic plane
         RandomSource rnd = RandomSource.create(10842L);
-        bb = tess.begin(VertexFormat.Mode.QUADS, DefaultVertexFormat.POSITION);
-        for (int j = 0; j < 4000; j++) {
-            float x = rnd.nextFloat() * 2 - 1, y = rnd.nextFloat() * 2 - 1, z = rnd.nextFloat() * 2 - 1;
-            float size = 0.1f + rnd.nextFloat() * rnd.nextFloat() * 0.18f;
-            float l = Mth.lengthSquared(x, y, z);
-            if (l <= 0.01f || l >= 1) continue;
-            Vector3f v = new Vector3f(x, y, z).normalize(100);
-            Quaternionf q = new Quaternionf().rotateTo(new Vector3f(0, 0, -1), v).rotateZ((float) (rnd.nextDouble() * Math.PI * 2));
-            bb.addVertex(new Vector3f(v).add(new Vector3f(size, -size, 0).rotate(q)));
-            bb.addVertex(new Vector3f(v).add(new Vector3f(size, size, 0).rotate(q)));
-            bb.addVertex(new Vector3f(v).add(new Vector3f(-size, size, 0).rotate(q)));
-            bb.addVertex(new Vector3f(v).add(new Vector3f(-size, -size, 0).rotate(q)));
+        Vector3d pole = dev.dead4w.deepspace.planet.Orbit.direction(Math.toRadians(180.02), Math.toRadians(29.81));
+        Vector3d centre = dev.dead4w.deepspace.planet.Orbit.direction(Math.toRadians(266.84), Math.toRadians(-5.54));
+        centre.sub(new Vector3d(pole).mul(centre.dot(pole))).normalize();
+        Vector3d side = new Vector3d(pole).cross(centre);
+        BufferBuilder near = tess.begin(VertexFormat.Mode.TRIANGLES, DefaultVertexFormat.POSITION_COLOR);
+        ByteBufferBuilder farBytes = new ByteBufferBuilder(1 << 22);
+        BufferBuilder far = new BufferBuilder(farBytes, VertexFormat.Mode.TRIANGLES, DefaultVertexFormat.POSITION_COLOR);
+        // the field: to magnitude 7.5, a third of them leaning to the galactic plane
+        for (int j = 0; j < 22000; j++) {
+            double m = Math.max(-1.5, 7.5 + Math.log10(Math.max(1e-9, rnd.nextDouble())) / 0.45);
+            Vector3d d = rnd.nextFloat() < 0.33f ? galactic(rnd, pole, centre, side, 14) : uniform(rnd);
+            star(m < 6 ? near : far, rnd, d, m);
+        }
+        // the Milky Way: a haze of very faint stars, thickest towards the centre (Sagittarius)
+        for (int j = 0; j < 30000; j++) {
+            Vector3d d = galactic(rnd, pole, centre, side, 5);
+            star(far, rnd, d, 7.2 + rnd.nextDouble() * 1.5);
         }
         stars = new VertexBuffer(VertexBuffer.Usage.STATIC);
         stars.bind();
-        stars.upload(bb.buildOrThrow());
+        stars.upload(near.buildOrThrow());
+        faintStars = new VertexBuffer(VertexBuffer.Usage.STATIC);
+        faintStars.bind();
+        faintStars.upload(far.buildOrThrow());
+        farBytes.close();
         VertexBuffer.unbind();
+    }
+
+    private static Vector3d uniform(RandomSource rnd) {
+        double z = rnd.nextDouble() * 2 - 1, a = rnd.nextDouble() * Math.PI * 2, r = Math.sqrt(1 - z * z);
+        return new Vector3d(r * Math.cos(a), z, r * Math.sin(a));
+    }
+
+    /** A direction near the galactic plane (latitude spread {@code sigma}°), denser towards the galactic centre. */
+    private static Vector3d galactic(RandomSource rnd, Vector3d pole, Vector3d centre, Vector3d side, double sigma) {
+        double l;
+        do l = (rnd.nextDouble() * 2 - 1) * Math.PI;
+        while (rnd.nextDouble() * 3.5 > 1 + 2.5 * Math.exp(-l * l / (0.6 * 0.6)));
+        // the bulge is thicker
+        double s = Math.toRadians(sigma) * (1 + 1.2 * Math.exp(-l * l / (0.35 * 0.35)));
+        double b = Mth.clamp(rnd.nextGaussian() * s, -Math.PI / 2, Math.PI / 2);
+        return new Vector3d(centre).mul(Math.cos(b) * Math.cos(l)).add(new Vector3d(side).mul(Math.cos(b) * Math.sin(l)))
+                .add(new Vector3d(pole).mul(Math.sin(b)));
+    }
+
+    /**
+     * One star of magnitude {@code m} at distance 100: a soft round point (a hexagon, full at the centre, none at
+     * the rim), about a pixel and a half for the faint ones, with a small halo for the brightest.
+     */
+    private static void star(BufferBuilder bb, RandomSource rnd, Vector3d dir, double m) {
+        float i = (float) Mth.clamp(Math.pow(10, -0.12 * (m - 1)), 0.08, 1); // mag 6 ≈ 0.25, 4 ≈ 0.45, 2 ≈ 0.75
+        float r = (float) (0.15 + 0.07 * Math.max(0, 2.5 - m));
+        // colour index B-V (most stars are yellowish-white, a few blue, some orange), softened: the eye sees
+        // little colour in faint light
+        double bv = Mth.clamp(0.65 + rnd.nextGaussian() * 0.45, -0.3, 1.9);
+        float[] c = colour(bv);
+        float sat = (float) Mth.clamp(0.35 + 0.15 * (4 - m), 0.25, 0.8);
+        float cr = 1 + (c[0] - 1) * sat, cg = 1 + (c[1] - 1) * sat, cb = 1 + (c[2] - 1) * sat;
+        Vector3f at = new Vector3f((float) dir.x, (float) dir.y, (float) dir.z).normalize(100);
+        Vector3f u = new Vector3f(at).cross(Math.abs(dir.y) < 0.9 ? new Vector3f(0, 1, 0) : new Vector3f(1, 0, 0)).normalize();
+        Vector3f w = new Vector3f(at).cross(u).normalize();
+        // the faint ones (most of them) as diamonds: at a pixel or two no one sees the corners
+        int sides = m < 3 ? 6 : 4;
+        polygon(bb, at, u, w, sides, r, cr, cg, cb, i);
+        if (m < 1) polygon(bb, at, u, w, 6, r * 3.5f, cr, cg, cb, i * 0.18f);
+    }
+
+    private static void polygon(BufferBuilder bb, Vector3f at, Vector3f u, Vector3f w, int n, float r, float cr, float cg, float cb, float a) {
+        for (int k = 0; k < n; k++) {
+            // clockwise in (u, w): u × w points away from the viewer, so this way round faces them (culling is on)
+            double t0 = (k + 1) * 2 * Math.PI / n, t1 = k * 2 * Math.PI / n;
+            bb.addVertex(at.x, at.y, at.z).setColor(cr, cg, cb, a);
+            bb.addVertex(at.x + r * (float) (u.x * Math.cos(t0) + w.x * Math.sin(t0)), at.y + r * (float) (u.y * Math.cos(t0) + w.y * Math.sin(t0)),
+                    at.z + r * (float) (u.z * Math.cos(t0) + w.z * Math.sin(t0))).setColor(cr, cg, cb, 0);
+            bb.addVertex(at.x + r * (float) (u.x * Math.cos(t1) + w.x * Math.sin(t1)), at.y + r * (float) (u.y * Math.cos(t1) + w.y * Math.sin(t1)),
+                    at.z + r * (float) (u.z * Math.cos(t1) + w.z * Math.sin(t1))).setColor(cr, cg, cb, 0);
+        }
+    }
+
+    /** A star's colour from its B-V index: blue-white (-0.3) through white and yellow to orange-red (1.9). */
+    private static float[] colour(double bv) {
+        double[][] k = {{-0.3, 0.62, 0.72, 1.0}, {0.0, 0.80, 0.86, 1.0}, {0.4, 1.0, 0.98, 0.95}, {0.65, 1.0, 0.94, 0.82},
+                {1.0, 1.0, 0.85, 0.65}, {1.4, 1.0, 0.74, 0.48}, {1.9, 1.0, 0.62, 0.38}};
+        for (int j = 1; j < k.length; j++)
+            if (bv <= k[j][0]) {
+                double f = (bv - k[j - 1][0]) / (k[j][0] - k[j - 1][0]);
+                return new float[]{(float) Mth.lerp(f, k[j - 1][1], k[j][1]), (float) Mth.lerp(f, k[j - 1][2], k[j][2]),
+                        (float) Mth.lerp(f, k[j - 1][3], k[j][3])};
+            }
+        return new float[]{1, 0.62f, 0.38f};
     }
 }

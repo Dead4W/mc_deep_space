@@ -50,8 +50,8 @@ public final class SableTransfer {
         Quaterniond turn = t.turn();
         Quaterniond q = new Quaterniond(turn).mul(src.logicalPose().orientation());
         RigidBodyHandle h = RigidBodyHandle.of(src);
-        // Sable's velocities are per second; the target's push and spin per tick
-        Vector3d v = (h == null ? new Vector3d() : turn.transform(h.getLinearVelocity(new Vector3d()))).add(new Vector3d(t.push()).mul(20));
+        // Sable's velocities are per second; the target's push and spin per tick (speeds scaled: Target.scale)
+        Vector3d v = t.velocity(h == null ? new Vector3d() : h.getLinearVelocity(new Vector3d()), 20);
         Vector3d w = (h == null ? new Vector3d() : turn.transform(h.getAngularVelocity(new Vector3d()))).add(new Vector3d(t.spin()).mul(20));
 
         // who is aboard: everything in the ship's box (found before the blocks leave)
@@ -83,7 +83,7 @@ public final class SableTransfer {
 
         for (Entity e : riders) {
             Vector3d off = turn.transform(new Vector3d(e.getX(), e.getY(), e.getZ()).sub(srcPos));
-            Transfer.teleport(e, to, new Vector3d(t.pos()).add(off), turn, t.push());
+            Transfer.teleport(e, to, new Vector3d(t.pos()).add(off), turn, t.push(), t.scale());
         }
         DeepSpace.LOG.info("Ship of {} blocks moved {} {} -> {} {}", blocks.size(), from.dimension().location(),
                 fmt(srcPos), to.dimension().location(), fmt(t.pos()));

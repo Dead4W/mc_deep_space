@@ -8,6 +8,7 @@ public final class DeepSpaceClient {
 
     public static void init(IEventBus modBus) {
         modBus.addListener(PlanetView::shaders);
+        modBus.addListener(Clouds::shaders);
         modBus.addListener(PlanetSky::effects);
     }
 }

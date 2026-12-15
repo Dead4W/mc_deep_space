@@ -20,6 +20,7 @@
     "PlayerChunkLoadMixin",
     "ChunkSurfaceAsyncMixin",
     "ChunkUnloadSpinMixin",
+    "FastFlyingMixin",
     "sable.SableMoveBlocksMixin",
     "sable.SableSectorPhysicsMixin",
     "sable.SableSpaceGravityMixin"
@@ -30,6 +31,9 @@
   "client": [
     "client.ClientLevelSkyMixin",
     "client.SeamlessTransitionMixin",
-    "dh.DhCurvatureMixin"
+    "client.SpectatorSpeedMixin",
+    "dh.DhCurvatureMixin",
+    "dh.DhHighViewMixin",
+    "client.HighViewMixin"
   ]
 }

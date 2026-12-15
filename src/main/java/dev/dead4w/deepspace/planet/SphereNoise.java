@@ -21,7 +21,7 @@ public final class SphereNoise implements DensityFunction.Visitor {
 
     public SphereNoise(Planet planet) {
         this.planet = planet;
-        this.r = planet.radius();
+        this.r = planet.mapRadius();
     }
 
     @Override

@@ -19,8 +19,9 @@ public final class SpaceGravity {
     public static Vector3d at(Vector3dc pos, Vector3d dest) {
         dest.zero();
         for (Planet p : Planet.all()) {
-            double edge = p.radius() + p.spaceY() - p.seaLevel();
-            double dx = p.center().x() - pos.x(), dy = p.center().y() - pos.y(), dz = p.center().z() - pos.z();
+            double edge = p.spaceRadius(p.spaceY());
+            Vector3d c = p.center();
+            double dx = c.x - pos.x(), dy = c.y - pos.y(), dz = c.z - pos.z();
             double r = Math.sqrt(dx * dx + dy * dy + dz * dz);
             if (r < 1) continue;
             double g = r <= edge ? 1 : Math.pow(edge / r, FALLOFF);
@@ -38,6 +39,6 @@ public final class SpaceGravity {
 
     /** Distance from a planet's centre at which its pull ends. */
     public static double reach(Planet p) {
-        return (p.radius() + p.spaceY() - p.seaLevel()) * Math.pow(1 / CUTOFF, 1 / FALLOFF);
+        return p.spaceRadius(p.spaceY()) * Math.pow(1 / CUTOFF, 1 / FALLOFF);
     }
 }

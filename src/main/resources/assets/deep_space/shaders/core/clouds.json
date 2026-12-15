@@ -1,0 +1,120 @@
+{
+    "vertex": "deep_space:clouds",
+    "fragment": "deep_space:clouds",
+    "samplers": [
+        {
+            "name": "Coverage"
+        },
+        {
+            "name": "Shapes"
+        },
+        {
+            "name": "SceneDepth"
+        }
+    ],
+    "uniforms": [
+        {
+            "name": "InvViewProj",
+            "type": "matrix4x4",
+            "count": 16,
+            "values": [
+                1.0,
+                0,
+                0,
+                0,
+                0,
+                1.0,
+                0,
+                0,
+                0,
+                0,
+                1.0,
+                0,
+                0,
+                0,
+                0,
+                1.0
+            ]
+        },
+        {
+            "name": "CamAlt",
+            "type": "float",
+            "count": 1,
+            "values": [
+                0.0
+            ]
+        },
+        {
+            "name": "Radius",
+            "type": "float",
+            "count": 1,
+            "values": [
+                1.0
+            ]
+        },
+        {
+            "name": "Circ",
+            "type": "float",
+            "count": 1,
+            "values": [
+                1.0
+            ]
+        },
+        {
+            "name": "CamMap",
+            "type": "float",
+            "count": 2,
+            "values": [
+                0.0,
+                0.0
+            ]
+        },
+        {
+            "name": "NoiseOrigin",
+            "type": "float",
+            "count": 2,
+            "values": [
+                0.0,
+                0.0
+            ]
+        },
+        {
+            "name": "Layer",
+            "type": "float",
+            "count": 3,
+            "values": [
+                10000.0,
+                9400.0,
+                11400.0
+            ]
+        },
+        {
+            "name": "Mode",
+            "type": "float",
+            "count": 3,
+            "values": [
+                0.0,
+                1.0,
+                0.0
+            ]
+        },
+        {
+            "name": "SunDir",
+            "type": "float",
+            "count": 3,
+            "values": [
+                0.0,
+                1.0,
+                0.0
+            ]
+        },
+        {
+            "name": "HoleCount",
+            "type": "int",
+            "count": 1,
+            "values": [
+                0
+            ]
+        }
+    ]
+}

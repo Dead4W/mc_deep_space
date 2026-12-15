@@ -3,12 +3,15 @@
 A NeoForge 1.21.1 mod: seamless space for Minecraft.
 
 - **Planets are spheres.** The Overworld, the Moon and Mars are wrapped onto globes. Longitude loops, and walking over a pole brings you down the other side. Terrain noise is sampled on the sphere, so the seam and the poles match by construction.
-- **Seamless space.** Climb above the edge of the atmosphere and you are in space, at the same point of the globe. Your velocity and the planet's spin come with you, and there is no loading screen. Ships (Sable sub-levels), players and mobs all move across.
-- **A real-scale solar system.** Space is cut into sectors of 1 000 000 × 1 000 000 blocks, so physics stays precise. Planets sit at their real distances (1 block ≈ 38 m), and the Sun is a real body with its own gravity.
-- **Asteroids** are Sable sub-levels, built from the seed when a player first comes near.
-- **Local day and night.** Planets turn and the Sun stands still. Time of day, mob spawning and burning, beds, phantoms and villager schedules all follow the local sun.
-- **The sky** shows the real Sun, Moon and Mars, with phases and eclipses. Your planet is drawn as a globe from orbit and as a curved horizon from high up.
+- **Seamless space.** Climb to y 30 000 × the planet's gravity in g (the Earth 30 000, Mars ≈ 11 400, the Moon ≈ 5 000; the air runs out a few thousand blocks up) and you are in space, above the same point of the globe. You come out a little higher (1.2 × that height), and coming down you land at 0.8 × it, so a crossing is never undone at once. Your velocity and the planet's spin come with you, and there is no loading screen. Ships (Sable sub-levels), players and mobs all move across.
+- **A real solar system, at real scale.** 1 block ≈ 38 m, and every distance is the real one, as is the size of the Sun (695 700 km). The planets' maps are real size too (the Earth's x runs within ±524 288, so Sable stays precise), but in space each planet is 3 times bigger: its map is its globe scaled down 3 times, so a block of the map is 3 blocks of space, and from a height over the map the planet looks as from 3 times that height over its globe. Speeds are scaled the same way when you cross. Gravity is the real one: 1 g, the Moon 0.165 g, Mars 0.38 g.
+- **Real orbits, on the game's clock.** A day is 24 000 ticks and day 0 is J2000. The Earth and Mars go round the Sun on their Kepler orbits (a year is 365.25 game days). The Moon goes round the Earth once in 27.3 days, from the main terms of its theory, so it has phases and eclipses. With the bodies 3 times their size, eclipses come on every real date and on more dates besides, and last longer. The axes are tilted (the Earth's 23.4°), which gives seasons. The Moon always shows the Earth the same face.
+- **Space in spheres of influence**, as in KSP. Near a body, space is that body's: the body stands still in it, and the others go round. Elsewhere, space is the Sun's. Each space is cut into sectors of 1 000 000 × 1 000 000 blocks, so physics stays precise. Crossing into another sphere keeps your position and your velocity as it was in the space you left, so you can always land.
+- **Asteroids** lie in the Sun's space. They are Sable sub-levels, built from the seed when a player first comes near.
+- **Local day and night.** Planets turn under the Sun. Time of day, mob spawning and burning, beds, phantoms and villager schedules all follow the local sun. Mean local time at x = 0 on the Earth is vanilla time.
+- **The sky** shows the real Sun, Moon and Mars. Solar eclipses darken the sky and the light and show the corona. In a lunar eclipse the Moon turns copper in the Earth's shadow. Your planet is drawn as a globe from orbit and as a curved horizon from high up. The clouds are 3 000 blocks up and drift with the wind; they come from one cloud map of the whole planet (a cloudy equator, clear subtropics, storm tracks), so they look the same from the ground, from above and from space. They are 3D cumulus heaps with flat bases, lit by the sun (grey bases, bright tops, silver edges towards the sun), the small and far ones fainter; flying through, they open round anything in them and leave a wake that closes in a minute. From outside, the Earth has a blue air that glows at its rim, and Mars a thin pinkish haze. The stars are a real-looking sky: thousands, coloured by temperature, to magnitude 6 through air, and fainter ones and the Milky Way from space.
 - **A loading screen** shows the solar system being made.
+- **Fast spectators.** In spectator mode each notch of the scroll wheel changes the flying speed by 25%, up to 200 (1000 times vanilla's top of 0.2). The server lets spectators and flying creative players move as fast as they like.
 - **Far terrain for Distant Horizons**, sampled straight from the planets' terrain functions, the way [Instant Horizons](https://github.com/thepwnshop/instant-horizons) does it for vanilla worlds. See below.
 
 ## Far terrain (Distant Horizons)
@@ -24,7 +27,7 @@ On each planet, Deep Space replaces Distant Horizons' world generator with its o
 - **DH detail levels:** sections are asked for directly at levels 0 to 12, so far sections cost no more than near ones.
 - **Refinement:** when you travel somewhere, DH replaces this data with the real chunks.
 
-DH bends its terrain by the Earth's curvature divided by a ratio. Deep Space sets the ratio to each planet's own size (Overworld ≈ 38, Mars ≈ 76, Moon ≈ 153), so the far terrain curves the way the planet does.
+DH bends its terrain by the Earth's curvature divided by a ratio. Deep Space sets the ratio to each planet's own size (Overworld ≈ 38, Mars ≈ 72, Moon ≈ 140), so the far terrain curves the way the planet does.
 
 `/deepspace lod <radius>` compares the LOD ground with chunks already generated around you and times the sampling.
 
@@ -34,6 +37,10 @@ DH bends its terrain by the Earth's curvature divided by a ratio. Deep Space set
 - `/deepspace planet air`: air by height, and gravity in space.
 - `/deepspace planet map <step>`: an ASCII height map around you.
 - `/deepspace planet sun`: local time of day by place.
+- `/deepspace planet bodies`: where the bodies are now: distances, the Moon's phase, the season, sizes.
+- `/deepspace planet eclipse`: the eclipses of the next two years. Solar ones come with the place on the Earth where the shadow touches down.
+- `/deepspace planet eclipse solar|lunar [lead]`: sets the clock to a game hour (or `lead` ticks) before the next total one. A player running it for a solar one is put where it is seen, looking at the sun.
+- `/deepspace planet eclipse solar zenith`: the same, at the greatest moment of the total solar eclipse of the next ten years with the sun highest.
 - `/deepspace planet asteroids [make]`: asteroids near you; `make` builds the nearest one now.
 - `/deepspace lod <radius>`: LOD accuracy and speed.
 

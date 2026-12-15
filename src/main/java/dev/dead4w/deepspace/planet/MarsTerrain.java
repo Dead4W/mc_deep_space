@@ -100,7 +100,7 @@ public record MarsTerrain(DensityFunction.NoiseHolder noise, ResourceKey<Level> 
         Planet p = Planet.of(planet);
         if (p == null) return 63;
         double[] n = p.normal(bx, bz, new double[3]);
-        double r = p.radius();
+        double r = p.mapRadius();
         double x = n[0] * r, y = n[1] * r, z = n[2] * r;
 
         // lowlands (smooth, dunes) and highlands (rough, old)

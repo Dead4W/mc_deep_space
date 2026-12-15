@@ -151,6 +151,33 @@
             "values": [
                 0.0
             ]
+        },
+        {
+            "name": "Occluder",
+            "type": "float",
+            "count": 4,
+            "values": [
+                0.0,
+                0.0,
+                0.0,
+                0.0
+            ]
+        },
+        {
+            "name": "SunRadius",
+            "type": "float",
+            "count": 1,
+            "values": [
+                0.0046
+            ]
+        },
+        {
+            "name": "ShadowGlow",
+            "type": "float",
+            "count": 1,
+            "values": [
+                0.0
+            ]
         }
     ]
 }

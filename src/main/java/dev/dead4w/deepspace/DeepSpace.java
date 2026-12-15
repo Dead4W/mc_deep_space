@@ -57,7 +57,9 @@ public final class DeepSpace {
                 })
                 .playToClient(PlanetTilePayload.TYPE, PlanetTilePayload.CODEC, (p, ctx) -> {
                     if (FMLEnvironment.dist.isClient()) dev.dead4w.deepspace.client.PlanetView.receive(p);
-                });
+                })
+                .playToClient(dev.dead4w.deepspace.network.PlayerMotionPayload.TYPE, dev.dead4w.deepspace.network.PlayerMotionPayload.CODEC,
+                        (p, ctx) -> ctx.player().setDeltaMovement(p.x(), p.y(), p.z()));
     }
 
     public static ResourceLocation id(String path) {

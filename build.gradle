@@ -63,6 +63,8 @@ neoForge {
         client {
             client()
             jvmArgument '-Xmx8G'
+            // ./gradlew runClient -PquickPlay=localhost: straight into that server
+            if (project.hasProperty('quickPlay')) programArguments.addAll('--quickPlayMultiplayer', project.property('quickPlay').toString())
         }
         server {
             server()

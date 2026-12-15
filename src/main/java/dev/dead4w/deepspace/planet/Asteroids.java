@@ -9,8 +9,9 @@ import net.minecraft.world.level.block.state.BlockState;
 
 /**
  * Asteroid fields in space (PLAN.md 3.2, 6.3 S6). Space is cut into cubes of {@link #CELL} blocks; a cube holds at
- * most one asteroid, more likely inside a field (a large-scale noise over x/z) and near the plane y = 0, never within
- * a planet's pull. An asteroid is a lumpy ball of rock (or ice) with veins of Fe, Ni, Co, ice and a little Pt.
+ * most one asteroid, more likely inside a field (a large-scale noise over x/z) and near the plane y = 0. They lie in
+ * the sun's space only (the planets go round inside spheres of their own, {@link Space}), standing still in it.
+ * An asteroid is a lumpy ball of rock (or ice) with veins of Fe, Ni, Co, ice and a little Pt.
  * Everything is a pure function of the seed. The world of space holds no blocks: an asteroid becomes a Sable
  * sub-level when a player first comes near ({@link SpaceAsteroids}).
  */
@@ -56,8 +57,6 @@ public final class Asteroids {
 
     /** Chance of an asteroid in a cube centred at (x, y, z). */
     static double density(long seed, double x, double y, double z) {
-        for (Planet p : Planet.all())
-            if (p.center().distance(x, y, z) < SpaceGravity.reach(p) + 4000) return 0;
         if (new org.joml.Vector3d(x, y, z).length() < Sun.RADIUS * 2) return 0;
         double n = noise2(seed ^ 0xA57E401DL, x / (CELL * FIELD_SCALE), z / (CELL * FIELD_SCALE));
         double field = Mth.clamp((n - 0.5) / 0.35, 0, 1);

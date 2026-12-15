@@ -43,8 +43,8 @@ import java.util.zip.Inflater;
  * </ul>
  * A sample costs microseconds, not the ~2 ms of a real height.
  * <p>
- * Tiles have {@link #N}×{@link #N} cells. Levels 0..3 get finer: levels 0..{@link #PREMADE} (the planets' look from
- * orbit) are made with the world, planet after planet on all cores ({@link GenProgress} shows it). The finer levels
+ * Tiles have {@link #N}×{@link #N} cells. Levels 0..3 get finer: levels 0..{@link #PREMADE} (the globes) are made
+ * with the world, planet after planet on all cores ({@link GenProgress} shows it). The finer levels
  * are asked for by clients near them and made by a few low-priority background threads: coarse levels first,
  * nearest first. Tiles are kept on disk in the world folder.
  */
@@ -55,10 +55,13 @@ public final class PlanetTiles {
     private static final Logger LOG = LogUtils.getLogger();
     /** Cells per tile side. */
     public static final int N = 64;
-    /** Blocks between samples, per level. */
-    public static final int[] SPACING = {1024, 256, 64, 16};
+    /**
+     * Blocks between samples, per level, roughly: a planet's real size is no power of two, so its tiles are a little
+     * wider or narrower ({@link #spacing}). The ratios between levels are exact.
+     */
+    public static final int[] SPACING = {1024, 128, 32, 8};
     /** Bump when the generator changes, so old tiles on disk are not used. */
-    private static final String VERSION = "v5";
+    private static final String VERSION = "v9";
     /** Extra samples around each tile (shared with the neighbours): the client smooths colours and works out normals
      * across tile edges with them, so neighbouring tiles agree exactly along the seam. */
     public static final int APRON = 2;
@@ -111,9 +114,18 @@ public final class PlanetTiles {
         }
     }
 
-    /** Tiles around the globe at a level (x wraps every this many tiles). */
+    /**
+     * Tiles around the globe at a level (x wraps every this many tiles): at level 0 a multiple of 4 (whole rows of
+     * tiles from pole to pole) near C / (N · 1024).
+     */
     public static int tilesAround(Planet p, int level) {
-        return p.circumference() / (N * SPACING[level]);
+        int n0 = 4 * Math.max(1, Math.round(p.circumference() / (4f * N * SPACING[0])));
+        return n0 * (SPACING[0] / SPACING[level]);
+    }
+
+    /** Blocks between samples of a planet's tiles at a level. */
+    public static double spacing(Planet p, int level) {
+        return (double) p.circumference() / ((double) N * tilesAround(p, level));
     }
 
     /** Tile index wrapped into [-n/2, n/2). */
@@ -147,8 +159,11 @@ public final class PlanetTiles {
     private static final java.util.concurrent.atomic.AtomicLong ORDER = new java.util.concurrent.atomic.AtomicLong();
     private static final List<Thread> workers = new ArrayList<>();
     private static volatile boolean running;
-    /** Levels made with the world, before anyone can join. */
-    public static final int PREMADE = 1;
+    /**
+     * Levels made with the world, before anyone can join: the globe only. Level 1 (128 blocks) of the whole Overworld
+     * would be 8192 tiles, so it is made around whoever comes near, like the finer ones.
+     */
+    public static final int PREMADE = 0;
 
     @SubscribeEvent
     static void started(ServerStartedEvent e) {
@@ -322,11 +337,12 @@ public final class PlanetTiles {
             return f;
         });
         DensityFunction terrain = found[0];
-        int sea = p.seaLevel(), s = SPACING[k.level()];
+        int sea = p.seaLevel();
+        double s = spacing(p, k.level());
         short[] h = new short[Tile.SAMPLES], b = new short[Tile.SAMPLES];
         for (int j = -APRON; j <= N + APRON; j++)
             for (int i = -APRON; i <= N + APRON; i++) {
-                int x = (k.tx() * N + i) * s, z = (k.tz() * N + j) * s;
+                int x = (int) Math.round((k.tx() * N + i) * s), z = (int) Math.round((k.tz() * N + j) * s);
                 int qx = QuartPos.fromBlock(x), qz = QuartPos.fromBlock(z);
                 int y;
                 Holder<Biome> biome;
@@ -376,10 +392,10 @@ public final class PlanetTiles {
             if (++count > 256) break;
             int lvl = t[0];
             if (lvl < 0 || lvl >= SPACING.length) continue;
-            int size = N * SPACING[lvl];
+            double size = N * spacing(p, lvl);
             int tx = wrapTx(p, lvl, t[1]), tz = t[2];
             if (lvl == 0 ? tz < -tilesAround(p, 0) / 4 || tz >= tilesAround(p, 0) / 4
-                    : Math.abs(p.wrapX((tx + 0.5) * size - px)) > 80_000 || Math.abs((tz + 0.5) * size - pz) > 80_000)
+                    : Math.abs(p.wrapX((tx + 0.5) * size - px)) > 200_000 || Math.abs((tz + 0.5) * size - pz) > 200_000)
                 continue;
             Key key = new Key(dim, lvl, tx, tz);
             // coarse levels first; within a level, nearest first

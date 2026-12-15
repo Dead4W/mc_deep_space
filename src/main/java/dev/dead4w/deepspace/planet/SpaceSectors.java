@@ -26,7 +26,7 @@ import net.neoforged.neoforge.event.server.ServerStartingEvent;
 import org.jetbrains.annotations.Nullable;
 
 /**
- * Makes the space sectors ({@link Space}) as levels while the server runs: a sector exists from the first time
+ * Makes the space sectors ({@link Space}, the sun's and each body's) as levels while the server runs: a sector exists from the first time
  * anything goes there, and from then on at every start (its folder is there), so a player who logged out in it
  * comes back in it. Each is a copy of the sun's sector {@link Space#SUN} (a data pack dimension): the same
  * generator (empty), the same dimension type. Sectors are not unloaded until the server stops; an empty one costs
@@ -36,7 +36,7 @@ import org.jetbrains.annotations.Nullable;
 public final class SpaceSectors {
     private SpaceSectors() {}
 
-    private static final Pattern NAME = Pattern.compile("space_-?\\d+_-?\\d+");
+    private static final Pattern NAME = Pattern.compile("space_(?:[a-z]+_)?-?\\d+_-?\\d+");
 
     /** The level of sector {@code key}, made now if there is none yet. */
     public static ServerLevel level(MinecraftServer server, ResourceKey<Level> key) {

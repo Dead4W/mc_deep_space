@@ -41,14 +41,15 @@ import java.util.*;
  * ground past the render distance (the real chunks are drawn over it); in space, the globe. Both views use the
  * same mesh and the same frame at the point under the viewer, so they match where one world hands over to the other.
  * <p>
- * Three levels of detail around the point under the viewer, as a quadtree: fine (32 blocks) tiles out to
- * {@link #RING}: 16 blocks out to 1.5 km, 64 out to 6 km, 256 out to 24 km, the globe (1024) everywhere; each
+ * Three levels of detail around the point under the viewer, as a quadtree, out to {@link #RING}: 8 blocks out to
+ * 7.5 km, 32 out to 30 km, 128 out to 120 km, the globe (1024) everywhere; each
  * finer level only below {@link #ALT}. Until a globe tile comes, a plain placeholder (sea blue, or the planet's
  * grey) stands in. A finer tile is drawn as soon as
  * it is here and its mesh is built; the coarser tile under it then leaves out just that part (it is meshed in parts
  * the size of the finer tiles, {@link #parts}). Every mesh hangs a skirt down from its edges, so the steps where
- * two levels meet show no gaps. Colours are smoothed over the neighbours (the tiles carry a shared apron), so
- * scattered biome samples blend instead of making a speckle.
+ * two levels meet show no gaps. A finer level overlaps the coarser one: over the outer ~70% of its ring it morphs
+ * into it (height, colour and light), so where it ends it is already the coarser surface. Colours are smoothed over
+ * the neighbours (the tiles carry a shared apron), so scattered biome samples blend instead of making a speckle.
  * <p>
  * On a planet with Distant Horizons drawing, DH's far terrain (ours: {@code dh.PlanetLodGenerator}) is the ground:
  * the planet you stand on is not drawn from this mesh at all, only the other bodies in its sky.
@@ -58,12 +59,19 @@ public final class PlanetView {
     private PlanetView() {}
 
     /** Per level: how far around the point under the viewer it is drawn, and above what height it is not used. */
-    static final double[] RING = {Double.MAX_VALUE, 24_000, 6_000, 1_500};
+    static final double[] RING = {Double.MAX_VALUE, 120_000, 30_000, 7_500};
     /** Above these heights a level of detail is not used. */
-    static final double[] ALT = {Double.MAX_VALUE, 80_000, 20_000, 4_000};
+    static final double[] ALT = {Double.MAX_VALUE, 400_000, 100_000, 20_000};
+    /** Up to this height (× DH's distance) DH's whole circle of ground is drawn: the mesh leaves it a hole. */
+    static final double DH_HIGH = 0.6;
     static final int LEVELS = PlanetTiles.SPACING.length;
 
     private static ShaderInstance shader;
+    /**
+     * Position, colour, UV0 (step to the coarser surface, its colour), UV1/UV2 (the coarser surface's normal: x y, z,
+     * as shorts of ±32767) and the normal.
+     */
+    static final VertexFormat FORMAT = DefaultVertexFormat.NEW_ENTITY;
 
     private static final class ClientTile {
         final Planet planet;
@@ -105,7 +113,11 @@ public final class PlanetView {
     public static void shaders(RegisterShadersEvent e) {
         try {
             e.registerShader(new ShaderInstance(e.getResourceProvider(), DeepSpace.id("planet"),
-                    DefaultVertexFormat.POSITION_TEX_COLOR_NORMAL), s -> shader = s);
+                    FORMAT), s -> shader = s);
+            e.registerShader(new ShaderInstance(e.getResourceProvider(), DeepSpace.id("planet_air"),
+                    DefaultVertexFormat.POSITION), s -> airShader = s);
+            e.registerShader(new ShaderInstance(e.getResourceProvider(), DeepSpace.id("stars"),
+                    DefaultVertexFormat.POSITION_COLOR), s -> PlanetSkyRenderer.starShader = s);
         } catch (IOException ex) {
             throw new RuntimeException(ex);
         }
@@ -207,7 +219,7 @@ public final class PlanetView {
             x = m.x;
             z = m.z;
         }
-        double alt = eye.space().distance(p.center()) - p.radius();
+        double alt = p.mapY(eye.space().distance(p.center())) - p.seaLevel(); // in map blocks
         return new View(p, on, eye.space(), x, z, alt, p.frame(x, z));
     }
 
@@ -227,7 +239,7 @@ public final class PlanetView {
     /** Tiles of a level within {@code r} blocks (on the map, x widened for latitude) of the point under the viewer. */
     static List<int[]> around(View v, int level, double r) {
         Planet p = v.planet;
-        int size = PlanetTiles.N * PlanetTiles.SPACING[level];
+        double size = PlanetTiles.N * PlanetTiles.spacing(p, level);
         double cos = Math.max(0.3, Math.cos(2 * Math.PI * v.z / p.circumference()));
         double rx = Math.min(r / cos, p.halfC());
         List<int[]> out = new ArrayList<>();
@@ -297,7 +309,7 @@ public final class PlanetView {
 
     /** Tile meshes built this frame, and the most per frame (each a few ms). */
     private static int built;
-    static final int BUILDS = 6;
+    static final int BUILDS = 8;
     /** How far a mesh's skirt hangs down, per level (past the largest step between two levels' heights there). */
     static final float[] SKIRT = {2500, 600, 200, 80};
 
@@ -326,14 +338,26 @@ public final class PlanetView {
         List<View> views = new ArrayList<>();
         for (Planet p : planets) {
             View v = view(p, eye, cam);
-            if (v.onPlanet && DhCurvature.rendering()) continue; // the ground is Distant Horizons' here
+            // the ground is Distant Horizons' here, as far as it draws; high up the horizon is farther than that,
+            // and the mesh goes on round it (drawn outside DH's circle)
+            if (v.onPlanet && DhCurvature.rendering()) {
+                double dh = DhCurvature.radius();
+                if (Math.sqrt(2 * p.mapRadius() * Math.max(0, v.alt)) < dh) continue;
+                // DH keeps its LODs by their distance from the camera, height included: from some thousands of blocks
+                // up its ground thins out and goes (the far side of the planet would show through the hole). There
+                // the mesh draws the ground; what DH still draws goes over it.
+                if (v.alt < DH_HIGH * dh) hole = Math.max(hole, dh * 0.95);
+            }
             double d = v.space.distance(p.center()), r = p.radius();
             if (!v.onPlanet && r < d * TINY) continue; // a point of light at most: PlanetSkyRenderer
             views.add(v);
             double horizon = d > r ? Math.sqrt(d * d - r * r) : 0;
-            far = Math.max(far, v.onPlanet ? horizon + 30_000 : d + r);
-            near = Math.min(near, Math.max(4, Math.max(v.onPlanet ? mc.options.getEffectiveRenderDistance() * 8 : 0,
-                    (v.alt - 600) * 0.5)));
+            // as drawn: the planet underfoot in map blocks (shrunk, see draw), the others in space blocks
+            far = Math.max(far, v.onPlanet ? horizon / Planet.SIZE + 60_000 : d + r);
+            // (the air's shell stands above the ground: nearer, see air())
+            double above = v.alt - 600 - (p.air() > 0 ? CloudMap.HEIGHT : 0);
+            near = Math.min(near, Math.max(4, v.onPlanet ? Math.max(mc.options.getEffectiveRenderDistance() * 8, above * 0.5)
+                    : above * 0.5 * Planet.SIZE));
         }
         Matrix4f proj = withDepth(e.getProjectionMatrix(), (float) near, (float) far);
         // planets seen through air fade into the sky by day, like the Moon in a blue sky
@@ -358,7 +382,7 @@ public final class PlanetView {
             for (int lvl = 1; lvl < LEVELS; lvl++) {
                 if (!useLevel(v, lvl)) break;
                 double r = RING[lvl];
-                want(v, around(v, lvl, r + PlanetTiles.N * PlanetTiles.SPACING[lvl]), ask, now);
+                want(v, around(v, lvl, r + PlanetTiles.N * PlanetTiles.spacing(p, lvl)), ask, now);
                 Map<Long, ClientTile> have = TILES.get(p.dimension());
                 int k = parts(lvl - 1);
                 for (int[] t : around(v, lvl, r)) {
@@ -405,8 +429,12 @@ public final class PlanetView {
         // ... then to the viewer's world axes: Wᵀ · frame (identity for the planet one stands on)
         Matrix4f mv = new Matrix4f(e.getModelViewMatrix());
         if (!v.onPlanet) mv.mul(new Matrix4f().set3x3(f(new Matrix3d(eye.world()).transpose().mul(v.frame))));
+        // the planet one stands on is its map, SIZE times smaller than its globe in space: shrink the mesh about the
+        // camera (angles kept: the horizon and what it hides stay), so it meets the chunks and DH's ground
+        else mv.scale((float) (1 / Planet.SIZE));
 
         float[] fog = v.onPlanet ? fog(Minecraft.getInstance().level, v) : new float[]{1e9f, 2e9f};
+        fog = new float[]{fog[0] * (float) Planet.SIZE, fog[1] * (float) Planet.SIZE}; // map blocks → the mesh's
         float oldStart = RenderSystem.getShaderFogStart(), oldEnd = RenderSystem.getShaderFogEnd();
         FogShape oldShape = RenderSystem.getShaderFogShape();
         RenderSystem.setShaderFogStart(fog[0]);
@@ -417,13 +445,19 @@ public final class PlanetView {
         shader.safeGetUniform("SunDir").set((float) sun.x, (float) sun.y, (float) sun.z);
         shader.safeGetUniform("Ambient").set(v.onPlanet ? 0.22f : 0.06f);
         shader.safeGetUniform("Haze").set(haze);
+        // eclipses: the Moon in the Overworld's shadow, the Moon's shadow on the Overworld
+        Planet occ = occluder(p);
+        Vector3d oc = occ == null ? new Vector3d() : spin.transformTranspose(occ.center().sub(p.center()));
+        shader.safeGetUniform("Occluder").set((float) oc.x, (float) oc.y, (float) oc.z, occ == null ? 0f : (float) occ.radius());
+        shader.safeGetUniform("SunRadius").set((float) Sun.angularRadius(p.center()));
+        shader.safeGetUniform("ShadowGlow").set(occ != null && occ.air() > 0 ? 1f : 0f);
         RenderSystem.enableDepthTest();
         RenderSystem.depthFunc(GL11.GL_LEQUAL);
         RenderSystem.depthMask(true);
         RenderSystem.disableBlend();
         RenderSystem.disableCull();
         // on the planet the real chunks are drawn inside the render distance: leave that hole
-        shader.safeGetUniform("Rings").set((float) hole, 1e9f);
+        shader.safeGetUniform("Rings").set((float) (hole * Planet.SIZE), 1e9f); // map blocks → the mesh's
         long now = System.currentTimeMillis();
         for (ClientTile ct : tiles.values()) {
             if (ct.level > 0 && (ct.data == null || !drawn.get(ct.level).contains(key(ct.level, ct.tx, ct.tz)))) continue;
@@ -458,14 +492,102 @@ public final class PlanetView {
             }
         }
         VertexBuffer.unbind();
+        air(v, planetMat, mv, proj, spin, sun);
         RenderSystem.enableCull();
         RenderSystem.setShaderFogStart(oldStart);
         RenderSystem.setShaderFogEnd(oldEnd);
         RenderSystem.setShaderFogShape(oldShape);
     }
 
+    // ---- air -----------------------------------------------------------------------------------------------------
+
+    private static ShaderInstance airShader;
+    private static VertexBuffer shell;
+    /** The shell's radius over the ground's: at the clouds' height ({@link CloudMap#HEIGHT}), the air's glow too. */
+    static double shell(Planet p) {
+        return 1 + CloudMap.HEIGHT / p.mapRadius();
+    }
+
+    /**
+     * A planet with air, seen from outside its air: a shell over the ground with its clouds and the blue of its sky,
+     * glowing at the rim ({@code planet_air.fsh}). Clouds and colour per planet: the Overworld's white clouds and
+     * blue air, Mars' thin pinkish haze.
+     */
+    private static void air(View v, Matrix4f planetMat, Matrix4f mv, Matrix4f proj, Matrix3d spin, Vector3d sun) {
+        Planet p = v.planet;
+        if (p.air() <= 0 || airShader == null) return;
+        double ground = p.radius(), top = ground * shell(p);
+        Vector3d cam = spin.transformTranspose(new Vector3d(v.space).sub(p.center()));
+        if (cam.length() < top * 1.002) return; // inside the air: its sky is the sky renderer's
+        if (shell == null) shell = sphere(96, 48);
+        airShader.safeGetUniform("PlanetMat").set(planetMat);
+        airShader.safeGetUniform("SunDir").set((float) sun.x, (float) sun.y, (float) sun.z);
+        airShader.safeGetUniform("CamBody").set((float) cam.x, (float) cam.y, (float) cam.z);
+        airShader.safeGetUniform("Ground").set((float) ground);
+        airShader.safeGetUniform("Shell").set((float) top);
+        boolean earth = p.water();
+        airShader.safeGetUniform("AirColor").set(earth ? 0.30f : 0.85f, earth ? 0.55f : 0.60f, earth ? 1.0f : 0.50f);
+        airShader.safeGetUniform("AirDensity").set((float) Math.min(1, 0.25 + 0.75 * p.air()));
+        // the clouds from the cloud map; over the planet one stands on they are Clouds' (3D near, a layer far)
+        int map = CloudMap.id();
+        airShader.setSampler("Coverage", map);
+        airShader.safeGetUniform("Clouds").set(v.onPlanet || map == 0 ? 0f : Clouds.amount(p));
+        float partial = Minecraft.getInstance().getTimer().getGameTimeDeltaPartialTick(false);
+        airShader.safeGetUniform("Drift").set((float) (CloudMap.drift(partial) / p.circumference() % 1.0));
+        RenderSystem.enableBlend();
+        RenderSystem.defaultBlendFunc();
+        RenderSystem.depthMask(false);
+        shell.bind();
+        shell.drawWithShader(mv, proj, airShader);
+        VertexBuffer.unbind();
+        RenderSystem.depthMask(true);
+        RenderSystem.disableBlend();
+    }
+
+    /** A unit sphere of triangles. */
+    private static VertexBuffer sphere(int lon, int lat) {
+        BufferBuilder bb = Tesselator.getInstance().begin(VertexFormat.Mode.TRIANGLES, DefaultVertexFormat.POSITION);
+        for (int j = 0; j < lat; j++)
+            for (int i = 0; i < lon; i++) {
+                Vector3f a = dir(i, j, lon, lat), b = dir(i + 1, j, lon, lat), c = dir(i + 1, j + 1, lon, lat), d = dir(i, j + 1, lon, lat);
+                bb.addVertex(a.x, a.y, a.z);
+                bb.addVertex(b.x, b.y, b.z);
+                bb.addVertex(c.x, c.y, c.z);
+                bb.addVertex(a.x, a.y, a.z);
+                bb.addVertex(c.x, c.y, c.z);
+                bb.addVertex(d.x, d.y, d.z);
+            }
+        VertexBuffer vb = new VertexBuffer(VertexBuffer.Usage.STATIC);
+        vb.bind();
+        vb.upload(bb.buildOrThrow());
+        VertexBuffer.unbind();
+        return vb;
+    }
+
+    private static Vector3f dir(int i, int j, int lon, int lat) {
+        double a = 2 * Math.PI * i / lon, b = Math.PI * j / lat - Math.PI / 2;
+        return new Vector3f((float) (Math.cos(b) * Math.cos(a)), (float) Math.sin(b), (float) (-Math.cos(b) * Math.sin(a)));
+    }
+
+    /** The body that can cast a shadow on this one: the largest seen from it of its parent and its moons. */
+    static @org.jetbrains.annotations.Nullable Planet occluder(Planet p) {
+        List<Planet> near = new ArrayList<>(Planet.children(p));
+        if (p.parent() != null) near.add(p.parent());
+        Planet best = null;
+        double size = 0;
+        Vector3d c = p.center();
+        for (Planet q : near) {
+            double k = q.radius() / q.center().distance(c);
+            if (k > size) {
+                size = k;
+                best = q;
+            }
+        }
+        return best;
+    }
+
     /** How long a new tile takes to grow out of the coarser surface (ms). */
-    static final float FADE_IN = 700;
+    static final float FADE_IN = 1200;
 
     /**
      * A finer level morphs into the coarser one (shape and colour) towards the edge of its ring, so no edge shows;
@@ -477,8 +599,8 @@ public final class PlanetView {
             shader.safeGetUniform("Morph").set(1e9f, 2e9f, 0f);
             return;
         }
-        double climb = Mth.clamp((ALT[ct.level] - v.alt) / (0.3 * ALT[ct.level]), 0, 1);
-        float end = (float) (RING[ct.level] * 0.95 * climb), start = end * 0.55f;
+        double climb = Mth.clamp((ALT[ct.level] - v.alt) / (0.5 * ALT[ct.level]), 0, 1);
+        float end = (float) (RING[ct.level] * climb * Planet.SIZE), start = end * 0.3f; // the ring is in map blocks, the mesh in space
         float young = 1 - Mth.clamp((now - ct.born) / FADE_IN, 0, 1);
         shader.safeGetUniform("Morph").set(start, Math.max(end, start + 1), young * young * (3 - 2 * young));
     }
@@ -505,30 +627,32 @@ public final class PlanetView {
     }
 
     /**
-     * The game's projection (with view bobbing) but another depth range: only the z row of the perspective changes,
-     * so swap it by M = P(near, far) · P(0.05, vanilla far)⁻¹, which is the identity except for that row.
+     * The game's projection (with view bobbing) but another depth range. The projection is perspective · bobbing
+     * (B, affine: its last row is 0 0 0 1); its w row is −B₂, so the z row of the new perspective, c·B₂ + d·B₃, is
+     * −c·(w row) + (0, 0, 0, d). Built so, not by scaling the old z row: that cancels numbers ~10⁸ in float and
+     * loses a far body (the Moon at ~10⁷ blocks) to the clip planes.
      */
     static Matrix4f withDepth(Matrix4f proj, float n1, float f1) {
-        float n0 = 0.05f, f0 = Minecraft.getInstance().gameRenderer.getDepthFar();
-        float c0 = (f0 + n0) / (n0 - f0), d0 = 2 * f0 * n0 / (n0 - f0);
-        float c1 = (f1 + n1) / (n1 - f1), d1 = 2 * f1 * n1 / (n1 - f1);
-        Matrix4f m = new Matrix4f();
-        // z' = (d1/d0) z + (d1 c0 / d0 - c1) w   (JOML mCR: the w term is column 3, row 2)
-        m.m22(d1 / d0);
-        m.m32(d1 * c0 / d0 - c1);
-        return m.mul(proj);
+        double c = ((double) f1 + n1) / ((double) n1 - f1), d = 2.0 * f1 * n1 / ((double) n1 - f1);
+        Matrix4f m = new Matrix4f(proj);
+        // JOML mCR: column C, row R; row 2 is z, row 3 is w
+        m.m02((float) (-c * proj.m03()));
+        m.m12((float) (-c * proj.m13()));
+        m.m22((float) (-c * proj.m23()));
+        m.m32((float) (-c * proj.m33() + d));
+        return m;
     }
 
     // ---- mesh ----------------------------------------------------------------------------------------------------
 
     /** Positions (from the planet's centre), colours and normals of a tile's samples, apron included. */
-    private record Grid(float[] pos, int[] col, float[] nrm, float[] dh, int[] ccol) {}
+    private record Grid(float[] pos, int[] col, float[] nrm, float[] dh, int[] ccol, float[] cnrm) {}
 
     /** Grids of recent tiles: a finer tile's mesh needs its coarser tile's (a few dozen kB each). */
     private static final Map<ClientTile, Grid> GRIDS = new java.util.LinkedHashMap<>(64, 0.75f, true) {
         @Override
         protected boolean removeEldestEntry(Map.Entry<ClientTile, Grid> e) {
-            return size() > 48;
+            return size() > 256;
         }
     };
 
@@ -540,11 +664,12 @@ public final class PlanetView {
 
     /**
      * For each sample of a finer tile: where the coarser tile's mesh is at the same spot (the radial step to it) and
-     * its colour there, interpolated over the very triangles that mesh is drawn with. Morphing into them, a finer
+     * its colour and normal there, interpolated over the very triangles that mesh is drawn with. Morphing into them, a finer
      * tile meets the coarser one around it without a seam. Nothing to morph into while the coarser tile has not come.
      */
-    private static void coarse(ClientTile ct, float[] pos, int[] col, float[] dh, int[] ccol) {
+    private static void coarse(ClientTile ct, float[] pos, int[] col, float[] nrm, float[] dh, int[] ccol, float[] cnrm) {
         System.arraycopy(col, 0, ccol, 0, col.length);
+        System.arraycopy(nrm, 0, cnrm, 0, nrm.length);
         if (ct.level == 0) return;
         Planet p = ct.planet;
         int k = parts(ct.level - 1), ptx = Math.floorDiv(ct.tx, k), ptz = Math.floorDiv(ct.tz, k);
@@ -568,7 +693,7 @@ public final class PlanetView {
                 if (u + v <= 1) { o = p00; b = p10; c = p01; wb = u; wc = v; }
                 else { o = p11; b = p01; c = p10; wb = 1 - u; wc = 1 - v; }
                 float wo = 1 - wb - wc;
-                float cx = 0, cy = 0, cz = 0, r = 0, gr = 0, bl = 0;
+                float cx = 0, cy = 0, cz = 0, r = 0, gr = 0, bl = 0, nx = 0, ny = 0, nz = 0;
                 int[] at = {o, b, c};
                 float[] wt = {wo, wb, wc};
                 for (int q = 0; q < 3; q++) {
@@ -579,16 +704,26 @@ public final class PlanetView {
                     r += (cc >> 16 & 255) * wt[q];
                     gr += (cc >> 8 & 255) * wt[q];
                     bl += (cc & 255) * wt[q];
+                    nx += pg.nrm[at[q] * 3] * wt[q];
+                    ny += pg.nrm[at[q] * 3 + 1] * wt[q];
+                    nz += pg.nrm[at[q] * 3 + 2] * wt[q];
                 }
                 float x = pos[idx * 3], y = pos[idx * 3 + 1], z = pos[idx * 3 + 2];
                 dh[idx] = (float) (Math.sqrt(cx * cx + cy * cy + cz * cz) - Math.sqrt(x * x + y * y + z * z));
                 ccol[idx] = 0xFF000000 | Math.round(r) << 16 | Math.round(gr) << 8 | Math.round(bl);
+                float nl = (float) Math.sqrt(nx * nx + ny * ny + nz * nz);
+                if (nl > 1e-6f) {
+                    cnrm[idx * 3] = nx / nl;
+                    cnrm[idx * 3 + 1] = ny / nl;
+                    cnrm[idx * 3 + 2] = nz / nl;
+                }
             }
     }
 
     private static Grid grid(ClientTile ct) {
         Planet p = ct.planet;
-        int n = PlanetTiles.N, s = PlanetTiles.SPACING[ct.level], w = PlanetTiles.W, a = PlanetTiles.APRON;
+        int n = PlanetTiles.N, w = PlanetTiles.W, a = PlanetTiles.APRON;
+        double s = PlanetTiles.spacing(p, ct.level);
         var biomes = Minecraft.getInstance().level.registryAccess().registryOrThrow(Registries.BIOME);
         float[] pos = new float[w * w * 3];
         int[] col = new int[w * w];
@@ -651,8 +786,9 @@ public final class PlanetView {
             }
         float[] dh = new float[w * w];
         int[] ccol = new int[w * w];
-        coarse(ct, pos, col, dh, ccol);
-        return new Grid(pos, col, nrm, dh, ccol);
+        float[] cnrm = new float[w * w * 3];
+        coarse(ct, pos, col, nrm, dh, ccol, cnrm);
+        return new Grid(pos, col, nrm, dh, ccol, cnrm);
     }
 
     private static void build(ClientTile ct) {
@@ -682,7 +818,7 @@ public final class PlanetView {
      */
     private static MeshData mesh(Grid g, int level, int i0, int j0, int c) {
         int w = PlanetTiles.W, a = PlanetTiles.APRON;
-        BufferBuilder bb = new BufferBuilder(BYTES, VertexFormat.Mode.TRIANGLE_STRIP, DefaultVertexFormat.POSITION_TEX_COLOR_NORMAL);
+        BufferBuilder bb = new BufferBuilder(BYTES, VertexFormat.Mode.TRIANGLE_STRIP, FORMAT);
         Strip st = new Strip(bb, g, SKIRT[level]);
         for (int j = 0; j < c; j++) {
             int row = (j0 + j + a) * w + i0 + a, next = row + w;
@@ -739,8 +875,10 @@ public final class PlanetView {
                 z *= f;
             }
             // UV0: the step along the radius to the coarser level's surface here, and its colour (24 bits: exact
-            // in a float); the shader morphs into them towards the ring's edge
-            bb.addVertex(x, y, z).setUv(g.dh[idx], g.ccol[idx] & 0xFFFFFF).setColor(g.col[idx])
+            // in a float), UV1/UV2 its normal; the shader morphs into them towards the ring's edge
+            bb.addVertex(x, y, z).setColor(g.col[idx]).setUv(g.dh[idx], g.ccol[idx] & 0xFFFFFF)
+                    .setUv1(Math.round(g.cnrm[idx * 3] * 32767), Math.round(g.cnrm[idx * 3 + 1] * 32767))
+                    .setUv2(Math.round(g.cnrm[idx * 3 + 2] * 32767), 0)
                     .setNormal(g.nrm[idx * 3], g.nrm[idx * 3 + 1], g.nrm[idx * 3 + 2]);
             lastIdx = idx;
             lastDown = down;

@@ -95,6 +95,79 @@ public final class PlanetDebug {
         return out;
     }
 
+    /** Where the bodies are now: distances, the Moon's phase, the sun's declination (the season) and the spheres of influence. */
+    public static List<String> bodies(ServerLevel level) {
+        List<String> out = new ArrayList<>();
+        double t = Planet.time(), km = 1 / Planet.PER_KM;
+        out.add(String.format(java.util.Locale.ROOT, "day %.2f (day time %d)", Planet.days(t), level.getDayTime()));
+        org.joml.Vector3d e = Planet.OVERWORLD.center(), m = Planet.MOON.center(), mars = Planet.MARS.center();
+        out.add(String.format(java.util.Locale.ROOT, "earth: %.5f AU from the sun; sun declination %.2f°", e.length() / Planet.AU,
+                Math.toDegrees(Math.asin(Planet.OVERWORLD.spin().transformTranspose(Sun.dirFrom(e)).y))));
+        // phase: lit share of the disc seen from the Earth (the angle sun-Moon-Earth)
+        double phase = Sun.dirFrom(m).angle(new org.joml.Vector3d(e).sub(m).normalize());
+        out.add(String.format(java.util.Locale.ROOT, "moon: %.0f km from the earth, %.0f%% lit", e.distance(m) * km,
+                (1 + Math.cos(phase)) / 2 * 100));
+        out.add(String.format(java.util.Locale.ROOT, "mars: %.4f AU from the sun, %.4f AU from the earth", mars.length() / Planet.AU,
+                mars.distance(e) / Planet.AU));
+        for (Planet p : Planet.ordered())
+            out.add(String.format(java.util.Locale.ROOT, "%s: R %.0f blocks (%.1f km), C %d, sphere of influence %.0f blocks",
+                    p.name(), p.radius(), p.radius() * km, p.circumference(), p.soi()));
+        return out;
+    }
+
+    /** The next eclipses (within two years); solar ones with the map point where the shadow's axis touches down. */
+    public static List<String> eclipses() {
+        List<String> out = new ArrayList<>();
+        double now = Planet.time();
+        for (Eclipses.Eclipse e : Eclipses.find(now, 730)) {
+            String where = e.solar() ? String.format(java.util.Locale.ROOT, ", seen best at overworld x %.0f z %.0f", e.x(), e.z()) : "";
+            out.add(String.format(java.util.Locale.ROOT, "%s %s: in %.2f days (day time %d)%s", e.kind(), e.solar() ? "solar" : "lunar",
+                    (e.time() - now) / 24000, Math.round(e.time()), where));
+        }
+        if (out.isEmpty()) out.add("no eclipse within two years");
+        return out;
+    }
+
+    /**
+     * Sets the clock of every level to {@code lead} ticks before the next solar or lunar eclipse (as /time set does);
+     * for a solar one says where to stand.
+     */
+    public static List<String> goToEclipse(ServerLevel level, boolean solar, int lead, boolean zenith,
+                                           @org.jetbrains.annotations.Nullable net.minecraft.server.level.ServerPlayer player) {
+        List<String> out = new ArrayList<>();
+        // the next total one; "zenith": of the total solar ones within ten years, the one with the sun highest
+        Eclipses.Eclipse next = null;
+        for (Eclipses.Eclipse e : Eclipses.find(Planet.time() + lead, zenith ? 3653 : 1500)) {
+            if (e.solar() != solar || !e.total()) continue;
+            if (!zenith) {
+                next = e;
+                break;
+            }
+            if (next == null || e.sunUp() > next.sunUp()) next = e;
+        }
+        if (next == null) {
+            out.add("no total " + (solar ? "solar" : "lunar") + " eclipse found");
+            return out;
+        }
+        long time = Math.round(next.time()) - lead;
+        for (ServerLevel l : level.getServer().getAllLevels()) l.setDayTime(time);
+        Planet.serverTime(time);
+        out.add(String.format(java.util.Locale.ROOT, "day time set to %d: %s %s eclipse in %d ticks", time, next.kind(),
+                solar ? "solar" : "lunar", lead));
+        if (solar && player != null) {
+            // there, a little above the ground, looking at the sun
+            ServerLevel ow = level.getServer().overworld();
+            org.joml.Vector3d sun = Sun.local(Planet.OVERWORLD, next.x(), next.z());
+            float yaw = (float) Math.toDegrees(Math.atan2(-sun.x, sun.z)), pitch = (float) -Math.toDegrees(Math.asin(sun.y));
+            player.teleportTo(ow, next.x(), 260, next.z(), yaw, pitch);
+            out.add(String.format(java.util.Locale.ROOT, "you are at x %.0f z %.0f, the sun %.1f° up", next.x(), next.z(),
+                    Math.toDegrees(Math.asin(sun.y))));
+        } else if (solar) out.add(String.format(java.util.Locale.ROOT, "stand at: /execute in minecraft:overworld run tp @s %.0f 200 %.0f",
+                next.x(), next.z()));
+        else out.add("the Moon is up wherever it is night on the overworld");
+        return out;
+    }
+
     /** The local sun along the equator and up to the pole: height, sky darkness, sky light at the surface. */
     public static List<String> sun(ServerLevel level) {
         List<String> out = new ArrayList<>();

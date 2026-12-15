@@ -309,7 +309,7 @@ public final class SystemLoadingScreen {
             float r = size(Planet.OVERWORLD, unit) * 2.6f;
             return new float[]{e[0] + (float) Math.cos(a) * r, e[1] + (float) Math.sin(a) * r * 0.42f};
         }
-        // slowly drifting, so the picture lives (the planets themselves stand still in the game)
+        // slowly drifting, so the picture lives
         double a = Math.atan2(p.center().z(), p.center().x()) + t * 0.02 - 0.5;
         float r = orbit(p, unit);
         return new float[]{sx + (float) Math.cos(a) * r, sy + (float) Math.sin(a) * r * 0.42f};
@@ -535,12 +535,13 @@ public final class SystemLoadingScreen {
             have = count;
             NativeImage img = tex.getPixels();
             if (img == null) return;
-            int c = planet.circumference(), span = PlanetTiles.N * PlanetTiles.SPACING[0], s = PlanetTiles.SPACING[0];
+            int c = planet.circumference();
+            double s = PlanetTiles.spacing(planet, 0), span = PlanetTiles.N * s;
             int sea = planet.water() ? planet.seaLevel() : Integer.MIN_VALUE;
             for (int py = 0; py < TH; py++)
                 for (int px = 0; px < TW; px++) {
                     double x = ((px + 0.5) / TW - 0.5) * c, z = ((py + 0.5) / TH - 0.5) * c / 2.0;
-                    int tx = Math.floorDiv((int) Math.floor(x), span), tz = Math.floorDiv((int) Math.floor(z), span);
+                    int tx = (int) Math.floor(x / span), tz = (int) Math.floor(z / span);
                     if (tz < -n / 4 || tz >= n / 4) continue;
                     PlanetTiles.Tile t = tiles[(tz + n / 4) * n + Math.floorMod(tx + n / 2, n)];
                     if (t == null) continue;

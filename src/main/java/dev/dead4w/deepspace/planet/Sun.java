@@ -7,10 +7,11 @@ import org.joml.Vector3d;
 import org.joml.Vector3dc;
 
 /**
- * The sun (PLAN.md 6.3): a real body at the origin of global space (sector 0_0), of the real radius at the system's
- * scale. Planets turn under it ({@link Planet#spin}), so the time of day depends on longitude (east is ahead), the sun
- * stands low near the poles, and the sky seen from the ground matches space. At map x = 0 on the equator of the
- * Overworld local time is vanilla time. The server's own clock (mobs, beds) stays vanilla's.
+ * The sun (PLAN.md 6.3): a real body at the origin of global space (sector 0_0 of its space), of the real radius at
+ * the system's scale. Planets go round it and turn under it ({@link Planet#spin}), so the time of day depends on
+ * longitude (east is ahead), the sun stands low near the poles and climbs and sinks with the seasons, and the sky
+ * seen from the ground matches space. At map x = 0 of the Overworld mean local time is vanilla time. The server's
+ * own clock (mobs, beds) stays vanilla's.
  */
 public final class Sun {
     private Sun() {}
@@ -22,8 +23,8 @@ public final class Sun {
         return (d * 2.0 + e) / 3.0;
     }
 
-    /** Radius in blocks (696 000 km at {@link Planet#PER_KM}: ≈ 18.2 million). Its centre is global (0, 0, 0). */
-    public static final double RADIUS = 696_000 * Planet.PER_KM;
+    /** Radius in blocks (695 700 km at {@link Planet#PER_KM}: ≈ 18.2 million). Its centre is global (0, 0, 0). */
+    public static final double RADIUS = 695_700 * Planet.PER_KM;
     /** Surface gravity, blocks/s² (28 g as the real one); falls off as the planets' ({@link SpaceGravity}). */
     public static final double GRAVITY = 28 * SpaceGravity.G0;
 
@@ -38,6 +39,38 @@ public final class Sun {
     public static double angularRadius(Vector3dc global) {
         double d = global.length();
         return d <= RADIUS ? Math.PI / 2 : Math.asin(RADIUS / d);
+    }
+
+    /**
+     * Share of the sun's disc seen from a global position: less while another body stands in front of it (a solar
+     * eclipse). {@code home}, the planet one stands on, is left out (below its horizon is night, not an eclipse).
+     */
+    public static double visible(Vector3dc eye, @org.jetbrains.annotations.Nullable Planet home) {
+        double d = eye.length();
+        if (d <= RADIUS) return 1;
+        double rs = Math.asin(RADIUS / d), cov = 0;
+        Vector3d sun = dirFrom(eye);
+        for (Planet p : Planet.all()) {
+            if (p == home) continue;
+            Vector3d to = p.center().sub(eye);
+            double dp = to.length();
+            if (dp >= d || dp <= p.radius()) continue;
+            double rb = Math.asin(p.radius() / dp);
+            double sep = Math.atan2(new Vector3d(to).cross(sun).length(), to.dot(sun));
+            cov = Math.max(cov, covered(rs, rb, sep));
+        }
+        return 1 - cov;
+    }
+
+    /** Share of a disc of angular radius {@code rs} hidden by one of radius {@code rb} whose centre is {@code s} away. */
+    public static double covered(double rs, double rb, double s) {
+        if (s >= rs + rb) return 0;
+        if (s <= Math.abs(rs - rb)) return rb >= rs ? 1 : rb * rb / (rs * rs);
+        double a = Math.acos(Mth.clamp((s * s + rs * rs - rb * rb) / (2 * s * rs), -1, 1));
+        double b = Math.acos(Mth.clamp((s * s + rb * rb - rs * rs) / (2 * s * rb), -1, 1));
+        double area = rs * rs * a + rb * rb * b
+                - 0.5 * Math.sqrt(Math.max(0, (-s + rs + rb) * (s + rs - rb) * (s - rs + rb) * (s + rs + rb)));
+        return Mth.clamp(area / (Math.PI * rs * rs), 0, 1);
     }
 
     /** The day time of a level (all dimensions share the Overworld's clock; fixed-time ones too). */

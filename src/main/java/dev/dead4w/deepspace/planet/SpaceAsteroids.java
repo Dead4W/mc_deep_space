@@ -87,7 +87,7 @@ public final class SpaceAsteroids {
 
     private static List<ServerLevel> sectors(MinecraftServer server) {
         List<ServerLevel> out = new ArrayList<>();
-        for (ServerLevel l : server.getAllLevels()) if (Space.is(l)) out.add(l);
+        for (ServerLevel l : server.getAllLevels()) if (Space.is(l) && Space.frame(l.dimension()) == null) out.add(l);
         return out;
     }
 
@@ -155,7 +155,7 @@ public final class SpaceAsteroids {
                     Vector3d g = Space.toGlobal(level.dimension(), p.getX(), p.getY(), p.getZ());
                     for (Asteroids.Asteroid a : Asteroids.within(level.getSeed(), (long) Math.floor(g.x), (int) Math.floor(g.y),
                             (long) Math.floor(g.z), RANGE, dev.dead4w.deepspace.planet.Asteroids.MIN_Y, dev.dead4w.deepspace.planet.Asteroids.MAX_Y))
-                        if (Space.sectorOf(new Vector3d(a.x(), a.y(), a.z())).equals(level.dimension())
+                        if (Space.sectorOf(null, new Vector3d(a.x(), a.y(), a.z())).equals(level.dimension())
                                 && !data.made.containsKey(Asteroids.cell(a)))
                             want.add(new Job(level.dimension(), a));
                 }
@@ -216,13 +216,14 @@ public final class SpaceAsteroids {
     /** Debug: makes the nearest asteroid of this sector not made yet within 2000 blocks. */
     public static String makeNearest(ServerLevel level, BlockPos pos) {
         if (!Space.is(level)) return "not in space";
+        if (Space.frame(level.dimension()) != null) return "no asteroids near a planet: only in the sun's space";
         Data data = Data.get(level);
         Vector3d g = Space.toGlobal(level.dimension(), pos.getX(), pos.getY(), pos.getZ());
         Asteroids.Asteroid best = null;
         double bestD = Double.MAX_VALUE;
         for (Asteroids.Asteroid a : Asteroids.within(level.getSeed(), (long) Math.floor(g.x), (int) Math.floor(g.y), (long) Math.floor(g.z), 2000,
                 dev.dead4w.deepspace.planet.Asteroids.MIN_Y, dev.dead4w.deepspace.planet.Asteroids.MAX_Y)) {
-            if (data.made.containsKey(Asteroids.cell(a)) || !Space.sectorOf(new Vector3d(a.x(), a.y(), a.z())).equals(level.dimension()))
+            if (data.made.containsKey(Asteroids.cell(a)) || !Space.sectorOf(null, new Vector3d(a.x(), a.y(), a.z())).equals(level.dimension()))
                 continue;
             double d = g.distanceSquared(a.x(), a.y(), a.z());
             if (d < bestD) {

@@ -1,0 +1,20 @@
+{
+    "vertex": "deep_space:clouds",
+    "fragment": "deep_space:clouds_blit",
+    "samplers": [
+        {
+            "name": "Clouds"
+        }
+    ],
+    "uniforms": [
+        {
+            "name": "Texel",
+            "type": "float",
+            "count": 2,
+            "values": [
+                0.001,
+                0.001
+            ]
+        }
+    ]
+}

@@ -15,33 +15,90 @@ import java.util.Map;
  * A dimension wrapped onto a sphere (PLAN.md 6.3): x is longitude, looping every {@code circumference} blocks;
  * z is latitude, the poles at z = ±circumference/4 (north = -z). Past a pole the map continues on the other
  * side of the globe: (x, z) → (x + C/2, ∓C/2 - z).
+ * <p>
+ * The bodies move as the real ones, on the world's clock (a day is 24000 ticks; day 0 is J2000): the Overworld and
+ * Mars go round the sun ({@link Orbit}, Kepler's laws), the Moon round the Overworld; each spins about its tilted
+ * axis (the Overworld's 23.4°: the seasons), the Moon showing the Overworld always the same face. All distances,
+ * the sun's size and the maps are real at {@link #PER_KM}; in space the planets are {@link #SIZE} times their size.
  */
-public record Planet(ResourceKey<Level> dimension, int circumference, int seaLevel, int spaceY, Vector3dc center,
-                     double gravity, double air, boolean water, double day) {
-    /**
-     * Blocks per kilometre of the real solar system: the Overworld's radius (166 886) is the Earth's (6 371 km), so
-     * 1 block ≈ 38 m, and every distance of the system is real at that scale (PLAN.md 6.3: not shrunk).
-     */
-    public static final double PER_KM = (1 << 20) / (2 * Math.PI) / 6371.0;
-    /** 1 astronomical unit in blocks (≈ 3.92 billion). */
-    public static final double AU = 149_597_871 * PER_KM;
+public final class Planet {
+    private final ResourceKey<Level> dimension;
+    private final String name;
+    private final int circumference, seaLevel, spaceY;
+    private final double gravity, air, day;
+    private final boolean water;
+    private final @Nullable Planet parent;
+    private final Orbit orbit;
+    /** Spin axis (north pole) as ecliptic longitude/latitude, radians; for the Moon its tilt from the ecliptic pole. */
+    private final double poleLon, poleLat;
+    /** Turns with its orbit, one face to the parent (the Moon); else by its solar day {@link #day}. */
+    private final boolean locked;
+    /** Sphere of influence: within it, space is this body's ({@link Space}). */
+    private final double soi;
+
+    private Planet(ResourceKey<Level> dimension, String name, double radiusKm, int seaLevel, @Nullable Planet parent,
+                   Orbit orbit, double massRatio, double poleLonDeg, double poleLatDeg, boolean locked, double gravity,
+                   double air, boolean water, double day) {
+        this.dimension = dimension;
+        this.name = name;
+        // the map: the real radius; the circumference a multiple of 64 blocks (the seams and poles on chunk edges)
+        this.circumference = (int) Math.round(2 * Math.PI * radiusKm * PER_KM / 64) * 64;
+        this.seaLevel = seaLevel;
+        // space begins SPACE_Y blocks up under 1 g, proportionally lower under weaker gravity
+        this.spaceY = (int) Math.round(SPACE_Y * gravity / SpaceGravity.G0);
+        this.parent = parent;
+        this.orbit = orbit;
+        this.soi = orbit.a() * Math.pow(massRatio, 0.4);
+        this.poleLon = Math.toRadians(poleLonDeg);
+        this.poleLat = Math.toRadians(poleLatDeg);
+        this.locked = locked;
+        this.gravity = gravity;
+        this.air = air;
+        this.water = water;
+        this.day = day;
+    }
 
     /**
-     * The starting planet: 1 AU from the sun, at the centre of sector 3919_0; above y 1200 is space. Centres are
-     * global space positions ({@link Space}): the sun at 0. Planets stand still in space and turn about their axis
-     * (space +y) once in {@code day} ticks: day and night come from that ({@link Sun}).
+     * Blocks per kilometre of the real solar system: 1 block ≈ 38 m, and every distance of the system (orbits, the
+     * sun's size) is real at that scale (PLAN.md 6.3: not shrunk).
      */
-    public static final Planet OVERWORLD = new Planet(Level.OVERWORLD, 1 << 20, 63, 1200,
-            new Vector3d(3_919_000_000L, 0, 0), 11, 1, true, 24000);
+    public static final double PER_KM = (1 << 20) / (2 * Math.PI) / 6371.0;
     /**
-     * PLAN 3.2: platinum, low gravity (¼ g), vacuum. At the real distance, 384 400 km (10 070 000 blocks); its day is
-     * the real 27.3 Earth days. Seen from spawn in the east-north-east, ≈ 36° up, ≈ 0.5° wide (as the real one).
+     * In space the planets are this many times their real size (a Minecraft metre looks small), while their maps
+     * keep the real one (the Overworld's: 2²⁰ around, x within ±524 288, so Sable stays precise). A planet's map,
+     * ground and air and everything in it, is its space self scaled down by SIZE: map point (x, y, z) is in space at
+     * SIZE × (map radius + height) in the direction of (x, z), so a block of the map is SIZE blocks of space, and
+     * from height h over the map the planet looks as from SIZE·h over its globe. Speeds are scaled at the crossing.
      */
-    public static final Planet MOON = new Planet(key("moon"), 1 << 18, 63, 700,
-            new Vector3d(3_925_042_000L, 876_000, -8_005_500), 2.75, 0, false, 24000 * 27.32);
-    /** PLAN 3.2: uranium, 0.9 g as in SE, thin unbreathable air. 1.524 AU from the sun; its day 1.03 Earth days. */
-    public static final Planet MARS = new Planet(key("mars"), 1 << 19, 63, 1000,
-            new Vector3d(4_573_000_000L, 0, 3_837_000_000L), 9.9, 0.1, false, 24000 * 1.027);
+    public static final double SIZE = 3;
+    /** 1 astronomical unit in blocks (≈ 3.92 billion). */
+    public static final double AU = 149_597_871 * PER_KM;
+    /**
+     * Under 1 g a planet's map gives way to space above this height; under weaker gravity proportionally lower
+     * ({@link #spaceY}: the Moon ≈ 4 960, Mars ≈ 11 380). The air is gone long before (a few thousand blocks up,
+     * {@link Air}): the climb between is in the planet's own level, over its own ground.
+     */
+    public static final int SPACE_Y = 30_000;
+
+    /**
+     * The starting planet, the Earth (6 371 km, 1 g): its orbit (the Earth-Moon barycentre's, J2000), axis tilted
+     * 23.44° towards ecliptic longitude 90° (summer in the north when the sun stands there), day 24000 ticks.
+     */
+    public static final Planet OVERWORLD = new Planet(Level.OVERWORLD, "earth", 6371.0, 63, null,
+            Orbit.of(1.00000261 * AU, 0.01671123, 0, 0, 0, 102.93768193, 0, 100.46457166, 365.256363),
+            3.003e-6, 90, 90 - 23.4393, false, SpaceGravity.G0, 1, true, 24000);
+    /**
+     * PLAN 3.2: platinum, the real gravity (0.165 g), vacuum. The real Moon (1 737.4 km) on its real orbit round the Earth:
+     * 384 400 km, tilted 5.1° (so eclipses come only near its nodes, which go round in 18.6 years), turning once a
+     * month with it. Its axis follows Cassini's laws (1.5° from the ecliptic pole, opposite the orbit's).
+     */
+    public static final Planet MOON = new Planet(key("moon"), "moon", 1737.4, 63, OVERWORLD,
+            Orbit.moon(PER_KM),
+            0.0123, 0, 90 - 1.5427, true, 0.1654 * SpaceGravity.G0, 0, false, 24000 * 29.530589);
+    /** PLAN 3.2: uranium, the real gravity (0.38 g), thin unbreathable air. The real Mars (3 389.5 km, axis 25.2°), sol 1.0275 days. */
+    public static final Planet MARS = new Planet(key("mars"), "mars", 3389.5, 63, null,
+            Orbit.of(1.52371034 * AU, 0.09339410, 1.84969142, 49.55953891, 0, -23.94362959, 0, -4.55343205, 686.97985),
+            3.227e-7, 352.9, 63.28, false, 0.3794 * SpaceGravity.G0, 0.1, false, 24000 * 1.0274912);
     private static final Map<ResourceKey<Level>, Planet> ALL = Map.of(Level.OVERWORLD, OVERWORLD, MOON.dimension, MOON,
             MARS.dimension, MARS);
 
@@ -54,8 +111,27 @@ public record Planet(ResourceKey<Level> dimension, int circumference, int seaLev
         return ALL.get(dimension);
     }
 
+    public static @Nullable Planet named(String name) {
+        for (Planet p : ALL.values()) if (p.name.equals(name)) return p;
+        return null;
+    }
+
     public static Collection<Planet> all() {
         return ALL.values();
+    }
+
+    /** The bodies going round {@code parent} (null: the sun). */
+    public static java.util.List<Planet> children(@Nullable Planet parent) {
+        java.util.List<Planet> out = new java.util.ArrayList<>();
+        for (Planet p : ordered()) if (p.parent == parent) out.add(p);
+        return out;
+    }
+
+    /** This body is {@code p} or goes round it (directly or not). */
+    public boolean within(@Nullable Planet p) {
+        if (p == null) return true;
+        for (Planet q = this; q != null; q = q.parent) if (q == p) return true;
+        return false;
     }
 
     /** All planets, the starting one first, then by distance from it. */
@@ -63,10 +139,61 @@ public record Planet(ResourceKey<Level> dimension, int circumference, int seaLev
         return java.util.List.of(OVERWORLD, MOON, MARS);
     }
 
-    /** Coming down from space, things appear this far below {@link #spaceY} (so they do not bounce back up). */
-    public static final int ENTRY_DROP = 64;
+    public ResourceKey<Level> dimension() { return dimension; }
+    /** Short name, used in the names of its space ({@link Space}). */
+    public String name() { return name; }
+    public int circumference() { return circumference; }
+    public int seaLevel() { return seaLevel; }
+    public int spaceY() { return spaceY; }
+    public double gravity() { return gravity; }
+    public double air() { return air; }
+    public boolean water() { return water; }
+    /** Solar day, ticks (sunrise to sunrise at one place). */
+    public double day() { return day; }
+    /** What it goes round: null for the sun. */
+    public @Nullable Planet parent() { return parent; }
+    public Orbit orbit() { return orbit; }
+    /** Radius of its sphere of influence (Laplace's: a · (m/M)^0.4), blocks. */
+    public double soi() { return soi; }
 
-    // ---- the planet's map ↔ space -------------------------------------------------------------------------------
+    @Override
+    public String toString() {
+        return name;
+    }
+
+    /**
+     * Crossing at {@link #spaceY}, things appear a margin past it, so they do not bounce back: going up, in space at
+     * this share of it (as map height); coming down, on the map at {@link #ENTRY_DOWN} of it.
+     */
+    public static final double ENTRY_UP = 1.2, ENTRY_DOWN = 0.8;
+
+    // ---- where it is -------------------------------------------------------------------------------------------
+
+    /** Day time → days since day 0 (J2000). */
+    public static double days(double time) {
+        return time / 24000.0;
+    }
+
+    private record Snap(double time, Vector3d center) {}
+
+    /** The last centre worked out, per thread (the server and the render thread ask at their own times). */
+    private final ThreadLocal<Snap> snap = new ThreadLocal<>();
+
+    /** Global space position of its centre now (from the sun). */
+    public Vector3d center() {
+        return centerAt(time());
+    }
+
+    /** Global space position of its centre at day time {@code time}. */
+    public Vector3d centerAt(double time) {
+        Snap s = snap.get();
+        if (s == null || s.time != time) {
+            Vector3d c = orbit.position(days(time));
+            if (parent != null) c.add(parent.centerAt(time));
+            snap.set(s = new Snap(time, c));
+        }
+        return new Vector3d(s.center);
+    }
 
     // ---- turning: the planet's body ↔ space -------------------------------------------------------------------
 
@@ -78,7 +205,6 @@ public record Planet(ResourceKey<Level> dimension, int circumference, int seaLev
     private static volatile Thread renderThread;
     /** A server runs in this game (dedicated, or the single player one). */
     private static volatile boolean server;
-
     public static void serverTime(double t) {
         serverTime = t;
         server = true;
@@ -98,25 +224,50 @@ public record Planet(ResourceKey<Level> dimension, int circumference, int seaLev
         return Thread.currentThread() == renderThread || !server ? clientTime : serverTime;
     }
 
-    /** Turn of the body now (radians about +y): at day time 0 sunrise at map (0, 0), noon at 6000 (as vanilla). */
+    /**
+     * Turn of the body about its own axis now (radians). A planet keeps its solar day: the mean sun stands at
+     * noon over map x = 0 at day time 6000 (sunrise at 0, as vanilla), so it turns a little faster than once a day
+     * against the stars. The Moon turns with its orbit, its map x = 0 facing the Overworld.
+     */
     public double angle(double time) {
-        return Math.PI / 2 + 2 * Math.PI * (time / day % 1.0);
+        double d = days(time), lon = orbit.meanLongitude(d);
+        return locked ? lon + Math.PI : lon + Math.PI / 2 + 2 * Math.PI * (time / day % 1.0);
+    }
+
+    /** Body → space directions of its axis' tilt on day {@code d}: body +y → the north pole. */
+    public Matrix3d tilt(double d) {
+        double lon = poleLon, lat = poleLat;
+        if (locked) lon = orbit.node(d) + Math.PI / 2; // Cassini: the pole across the ecliptic pole from the orbit's
+        Vector3d pole = Orbit.direction(lon, lat);
+        Vector3d axis = new Vector3d(0, 1, 0).cross(pole);
+        double s = axis.length();
+        if (s < 1e-12) return new Matrix3d();
+        return new Matrix3d().rotation(Math.atan2(s, pole.y), axis.div(s));
     }
 
     /** Body → space directions now. */
     public Matrix3d spin() {
-        return new Matrix3d().rotationY(angle(time()));
+        return spinAt(time());
     }
 
-    /** Speed of the turning, radians per tick (about space +y). */
+    /** Body → space directions at day time {@code t}. */
+    public Matrix3d spinAt(double t) {
+        return tilt(days(t)).mul(new Matrix3d().rotationY(angle(t)));
+    }
+
+    /** Speed of the turning, radians per tick. */
     public double omega() {
-        return 2 * Math.PI / day;
+        return locked ? orbit.rate() / 24000 : 2 * Math.PI / day + orbit.rate() / 24000;
+    }
+
+    /** The turning as a vector in space (radians per tick): along the north pole. */
+    public Vector3d omegaVec() {
+        return tilt(days(time())).transform(new Vector3d(0, omega(), 0));
     }
 
     /** Velocity (blocks/tick) of the ground turning along at global position {@code g}: ω × r. */
     public Vector3d groundVelocity(Vector3dc g) {
-        double w = omega();
-        return new Vector3d(w * (g.z() - center.z()), 0, -w * (g.x() - center.x()));
+        return omegaVec().cross(new Vector3d(g).sub(center()));
     }
 
     /** Map directions at column (x, z) as space directions now (the body turned). */
@@ -137,34 +288,54 @@ public record Planet(ResourceKey<Level> dimension, int circumference, int seaLev
                 sl * co, -cl, -sl * so);     // south
     }
 
-    /** Global space position of map point (x, y, z) now: y counts from sea level at radius R. */
+    /** Global space position of map point (x, y, z) now: y counts from sea level ({@link #spaceRadius}). */
     public Vector3d toSpace(double x, double y, double z) {
-        return spin().transform(body(x, y, z)).add(center);
+        return spin().transform(body(x, y, z)).add(center());
     }
 
-    /** Map point (x, y, z) as a position in the planet's body, from its centre (it does not turn). */
+    /** Map point (x, y, z) as a position in the planet's body, from its centre (it does not turn), in space blocks. */
     public Vector3d body(double x, double y, double z) {
         double k = 2 * Math.PI / circumference, lon = k * x, lat = -k * z, cl = Math.cos(lat);
-        double r = radius() + y - seaLevel;
-        return new Vector3d(cl * Math.cos(lon), Math.sin(lat), -cl * Math.sin(lon)).mul(r);
+        return new Vector3d(cl * Math.cos(lon), Math.sin(lat), -cl * Math.sin(lon)).mul(spaceRadius(y));
+    }
+
+    /** Distance from the centre in space of map height {@code y}: the map's radius plus the height, times {@link #SIZE}. */
+    public double spaceRadius(double y) {
+        return SIZE * (mapRadius() + y - seaLevel);
     }
 
     /** Map point (x, y, z) of a global space position now. */
     public Vector3d fromSpace(Vector3dc p) {
-        Vector3d d = spin().transformTranspose(new Vector3d(p).sub(center));
+        return fromSpaceAt(p, time());
+    }
+
+    /** Map point (x, y, z) of a global space position at day time {@code t}. */
+    public Vector3d fromSpaceAt(Vector3dc p, double t) {
+        Vector3d d = spinAt(t).transformTranspose(new Vector3d(p).sub(centerAt(t)));
         double r = d.length();
         d.div(r);
         double k = 2 * Math.PI / circumference;
         double lat = Math.asin(Math.max(-1, Math.min(1, d.y))), lon = Math.atan2(-d.z, d.x);
-        return new Vector3d(lon / k, r - radius() + seaLevel, -lat / k);
+        return new Vector3d(lon / k, mapY(r), -lat / k);
+    }
+
+    /** The map's y of a distance {@code r} (space blocks) from the centre. */
+    public double mapY(double r) {
+        return r / SIZE - mapRadius() + seaLevel;
     }
 
     /** Height above sea level of a space position, as the map's y. */
     public double altitudeY(Vector3dc p) {
-        return p.distance(center) - radius() + seaLevel;
+        return mapY(p.distance(center()));
     }
 
+    /** Radius of the globe in space (sea level), blocks: {@link #SIZE} times the map's. */
     public double radius() {
+        return SIZE * mapRadius();
+    }
+
+    /** Radius of the map's sphere (sea level): its circumference / 2π. Terrain, world generation and DH use this. */
+    public double mapRadius() {
         return circumference / (2 * Math.PI);
     }
 
