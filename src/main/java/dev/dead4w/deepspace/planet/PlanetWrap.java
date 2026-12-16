@@ -1,6 +1,7 @@
 package dev.dead4w.deepspace.planet;
 
 import dev.dead4w.deepspace.DeepSpace;
+import dev.dead4w.deepspace.network.PoleTurnPayload;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.level.TicketType;
@@ -26,8 +27,8 @@ public final class PlanetWrap {
     private PlanetWrap() {}
 
     private static final TicketType<ChunkPos> SEAM = TicketType.create("deep_space_seam", Comparator.comparingLong(ChunkPos::toLong), 60);
-    /** Entities are carried over this far past an edge: ships first (at the edge), then whoever rode them. */
-    public static final double MARGIN = 128;
+    /** Cross at the physical edge so interactions stay in the authoritative chunk. */
+    public static final double MARGIN = 0;
     private static final boolean SABLE = net.neoforged.fml.ModList.get().isLoaded("sable");
 
     @SubscribeEvent
@@ -38,9 +39,9 @@ public final class PlanetWrap {
         long t = level.getGameTime();
         if (SABLE) dev.dead4w.deepspace.sable.SableWrap.tick(level, p);
         for (ServerPlayer pl : List.copyOf(level.players())) {
+            if (t % 10 == 0 && pl.getChunkTrackingView() instanceof SeamView view) preload(level, view);
             if (pl.isPassenger()) continue;
             carry(pl, p);
-            if (t % 20 == 0) preload(level, p, pl);
         }
         if (t % 10 == 0) {
             List<Entity> moving = new ArrayList<>();
@@ -61,23 +62,22 @@ public final class PlanetWrap {
     /** Puts an entity at (x, z), keeping height and velocity; {@code turn}: half a turn about the vertical. */
     public static void moveTo(Entity en, double x, double z, boolean turn) {
         if (!(en.level() instanceof ServerLevel level)) return;
+        // teleportTo takes an absolute destination. The connection computes the packet
+        // deltas itself; relative flags preserve client motion and camera interpolation.
+        var flags = en instanceof ServerPlayer ? EnumSet.allOf(RelativeMovement.class)
+                : EnumSet.noneOf(RelativeMovement.class);
+        var before = en.position();
+        var velocity = en.getDeltaMovement();
+        float yaw = en.getYRot() + (turn ? 180 : 0);
+        if (!en.teleportTo(level, x, before.y, z, flags, yaw, en.getXRot())) return;
+        en.setDeltaMovement(turn ? velocity.multiply(-1, 1, -1) : velocity);
         if (en instanceof ServerPlayer pl) {
-            // relative move: the client keeps its velocity and the view does not jump
-            pl.teleportTo(level, x - en.getX(), 0, z - en.getZ(),
-                    EnumSet.of(RelativeMovement.X, RelativeMovement.Y, RelativeMovement.Z, RelativeMovement.X_ROT, RelativeMovement.Y_ROT),
-                    turn ? 180 : 0, 0);
-        } else {
-            var v = en.getDeltaMovement();
-            en.teleportTo(level, x, en.getY(), z, EnumSet.noneOf(RelativeMovement.class), en.getYRot() + (turn ? 180 : 0), en.getXRot());
-            en.setDeltaMovement(turn ? v.multiply(-1, 1, -1) : v);
+            Transfer.rebase(pl, before, turn);
+            if (turn) pl.connection.send(PoleTurnPayload.INSTANCE);
         }
     }
 
-    private static void preload(ServerLevel level, Planet p, ServerPlayer pl) {
-        int view = level.getServer().getPlayerList().getViewDistance();
-        Planet.Crossing m = p.mirror(pl.getX(), pl.getZ(), (view + 2) * 16);
-        if (m == null) return;
-        ChunkPos cp = new ChunkPos((int) Math.floor(m.x()) >> 4, (int) Math.floor(m.z()) >> 4);
-        level.getChunkSource().addRegionTicket(SEAM, cp, Math.min(view, 10), cp);
+    public static void preload(ServerLevel level, SeamView view) {
+        view.tickets(pos -> level.getChunkSource().addRegionTicket(SEAM, pos, 4, pos));
     }
 }

@@ -112,23 +112,21 @@ public final class PlanetLodGenerator implements IDhApiWorldGenerator {
 
     // ---- sampling ----------------------------------------------------------------------------------------------
 
-    /**
-     * Heights and biomes of a section's grid: {@code n}×{@code n} points {@code step} apart from (x0, z0), a point of
-     * margin all round (slopes at the section's edge).
-     */
-    record Section(int bx, int bz, int col, int x0, int z0, int step, int n, int[] h, Holder<Biome>[] biome) {
+    /** Rectangular sampling grid with one extra point on each side for slopes. */
+    record Section(int bx, int bz, int col, int x0, int z0, int stepX, int stepZ, int nx, int nz,
+                   int[] h, Holder<Biome>[] biome) {
         /** Ground height at block (x, z), bilinear between grid points. */
         double height(double x, double z) {
-            double fx = (x - x0) / step, fz = (z - z0) / step;
-            int i = Math.max(0, Math.min(n - 2, (int) Math.floor(fx))), j = Math.max(0, Math.min(n - 2, (int) Math.floor(fz)));
+            double fx = (x - x0) / stepX, fz = (z - z0) / stepZ;
+            int i = Math.max(0, Math.min(nx - 2, (int) Math.floor(fx))), j = Math.max(0, Math.min(nz - 2, (int) Math.floor(fz)));
             double u = fx - i, v = fz - j;
-            double a = h[j * n + i], b = h[j * n + i + 1], c = h[(j + 1) * n + i], d = h[(j + 1) * n + i + 1];
+            double a = h[j * nx + i], b = h[j * nx + i + 1], c = h[(j + 1) * nx + i], d = h[(j + 1) * nx + i + 1];
             return (a * (1 - u) + b * u) * (1 - v) + (c * (1 - u) + d * u) * v;
         }
 
         Holder<Biome> biomeAt(double x, double z) {
-            int i = (int) Math.round((x - x0) / step), j = (int) Math.round((z - z0) / step);
-            return biome[Math.max(0, Math.min(n - 1, j)) * n + Math.max(0, Math.min(n - 1, i))];
+            int i = (int) Math.round((x - x0) / stepX), j = (int) Math.round((z - z0) / stepZ);
+            return biome[Math.max(0, Math.min(nz - 1, j)) * nx + Math.max(0, Math.min(nx - 1, i))];
         }
     }
 
@@ -139,18 +137,28 @@ public final class PlanetLodGenerator implements IDhApiWorldGenerator {
         // (vanilla interpolates its noise over 4-block cells anyway)
         int step = sampler.analytic() ? col : Math.max(4, Math.max(col, span / 32));
         int off = sampler.analytic() ? col / 2 : 0;
-        int n = span / step + 3;
-        int x0 = bx - step + off, z0 = bz - step + off;
-        int[] h = new int[n * n];
-        Holder<Biome>[] biome = new Holder[n * n];
-        for (int j = 0; j < n; j++)
-            for (int i = 0; i < n; i++) {
-                int x = x0 + i * step, z = z0 + j * step;
+        // Longitude contracts near the poles. Keep the full north-south grid and
+        // thin east-west samples only when even the widest parallel in the
+        // padded section is at least 16 times smaller than the equator.
+        int stepX = step;
+        if (sampler.planet == Planet.OVERWORLD && !Boolean.getBoolean("deep_space.flatWorld")) {
+            int pole = sampler.planet.quarterC();
+            long distance = Math.max(Math.abs(Math.abs((long) bz) - pole),
+                    Math.abs(Math.abs((long) bz + span) - pole)) + step;
+            if (distance * 16 <= sampler.planet.mapRadius()) stepX *= 4;
+        }
+        int nx = span / stepX + 3, nz = span / step + 3;
+        int x0 = bx - stepX + off, z0 = bz - step + off;
+        int[] h = new int[nx * nz];
+        Holder<Biome>[] biome = new Holder[nx * nz];
+        for (int j = 0; j < nz; j++)
+            for (int i = 0; i < nx; i++) {
+                int x = x0 + i * stepX, z = z0 + j * step;
                 int y = sampler.height(x, z);
-                h[j * n + i] = y;
-                biome[j * n + i] = sampler.biome(x, y, z);
+                h[j * nx + i] = y;
+                biome[j * nx + i] = sampler.biome(x, y, z);
             }
-        return new Section(bx, bz, col, x0, z0, step, n, h, biome);
+        return new Section(bx, bz, col, x0, z0, stepX, step, nx, nz, h, biome);
     }
 
     // ---- columns -----------------------------------------------------------------------------------------------

@@ -103,7 +103,10 @@ public final class LodSampler {
                     lo = hi;
                     hi += 8;
                 }
-                if (hi >= maxY) return maxY - 1;
+                if (hi >= maxY) {
+                    hi = maxY; // exclusive air sentinel, refine the last partial step
+                    break;
+                }
                 int again = -1;
                 for (int k = hi + 8; k <= hi + ABOVE && k < maxY; k += 8)
                     if (solid(x, k, z)) {
@@ -121,10 +124,10 @@ public final class LodSampler {
                 hi = lo;
                 lo -= 8;
             }
-            if (lo <= minY) return minY;
+            lo = Math.max(lo, minY);
         }
         while (hi - lo > 1) {
-            int mid = (lo + hi) >>> 1;
+            int mid = lo + (hi - lo) / 2; // both heights can be negative
             if (solid(x, mid, z)) lo = mid;
             else hi = mid;
         }

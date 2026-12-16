@@ -134,6 +134,16 @@ public final class PlanetView {
         t.close();
         t.used = System.currentTimeMillis();
         GRIDS.remove(t);
+        // A polar row's filter extends across longitude tile boundaries.
+        if (polarTile(t)) {
+            for (int dx : new int[]{-1, 1}) {
+                ClientTile adjacent = TILES.get(dim).get(key(0, PlanetTiles.wrapTx(planet, 0, tx + dx), t.tz));
+                if (adjacent != null) {
+                    adjacent.close();
+                    GRIDS.remove(adjacent);
+                }
+            }
+        }
         // finer tiles under it morph into it: their meshes are stale
         if (p.level() + 1 < LEVELS) {
             int k = parts(p.level());
@@ -184,6 +194,7 @@ public final class PlanetView {
 
     @SubscribeEvent
     static void loggedOut(ClientPlayerNetworkEvent.LoggingOut e) {
+        SeamHorizon.clear();
         RenderSystem.recordRenderCall(() -> {
             for (var m : TILES.values()) for (ClientTile t : m.values()) t.close();
             TILES.clear();
@@ -340,7 +351,7 @@ public final class PlanetView {
             View v = view(p, eye, cam);
             // the ground is Distant Horizons' here, as far as it draws; high up the horizon is farther than that,
             // and the mesh goes on round it (drawn outside DH's circle)
-            if (v.onPlanet && DhCurvature.rendering()) {
+            if (v.onPlanet && DhCurvature.rendering() && !SeamHorizon.waiting(p, cam)) {
                 double dh = DhCurvature.radius();
                 if (Math.sqrt(2 * p.mapRadius() * Math.max(0, v.alt)) < dh) continue;
                 // DH keeps its LODs by their distance from the camera, height included: from some thousands of blocks
@@ -726,6 +737,68 @@ public final class PlanetView {
             }
     }
 
+    private static boolean polarTile(ClientTile t) {
+        return t.level == 0 && (polarRadius(t, 0) > 0 || polarRadius(t, PlanetTiles.W - 1) > 0);
+    }
+
+    // Near a pole the globe grid is a fan. Its first Earth row has samples
+    // 6 blocks apart along the parallel but 1024 apart along the meridian.
+    // Filter over half a meridian step, capped to one neighboring tile.
+    private static int polarRadius(ClientTile ct, int row) {
+        int samples = PlanetTiles.N * PlanetTiles.tilesAround(ct.planet, 0);
+        double lat = (ct.tz * PlanetTiles.N + row - PlanetTiles.APRON) * (2 * Math.PI / samples);
+        double scale = Math.abs(Math.cos(lat));
+        return scale >= 0.25 ? 0 : Math.min(PlanetTiles.N - PlanetTiles.APRON, (int) (0.5 / scale));
+    }
+
+    private static void filterPolarRows(ClientTile ct, float[] pos, int[] col) {
+        Planet p = ct.planet;
+        int n = PlanetTiles.N, w = PlanetTiles.W, a = PlanetTiles.APRON;
+        double step = PlanetTiles.spacing(p, 0);
+        int sea = p.water() ? p.seaLevel() : Integer.MIN_VALUE;
+        var biomes = Minecraft.getInstance().level.registryAccess().registryOrThrow(Registries.BIOME);
+        var west = tile(p, 0, PlanetTiles.wrapTx(p, 0, ct.tx - 1), ct.tz);
+        var east = tile(p, 0, PlanetTiles.wrapTx(p, 0, ct.tx + 1), ct.tz);
+        int[] heights = new int[w + 2 * n], colors = new int[w + 2 * n];
+        for (int j = 0; j < w; j++) {
+            int radius = polarRadius(ct, j);
+            if (radius == 0) continue;
+            double z = (ct.tz * n + j - a) * step;
+            for (int i = -radius; i < w + radius; i++) {
+                var data = i < a ? west : i >= n + a ? east : ct.data;
+                int local = i < a ? i + n : i >= n + a ? i - n : i;
+                if (data == null) {
+                    data = ct.data;
+                    local = Math.clamp(i, 0, w - 1);
+                }
+                int k = j * w + local;
+                int h = data.height()[k];
+                Biome b = biomes.byId(data.biome()[k]);
+                heights[n + i] = Math.max(sea, h);
+                double x = p.wrapX((ct.tx * n + i - a) * step);
+                colors[n + i] = PlanetColors.of(b, b == null ? null : biomes.getKey(b), h, sea, x, z);
+            }
+            // Average visible surface heights and colors together, including shorelines.
+            for (int i = 0; i < w; i++) {
+                int r = 0, g = 0, b = 0, h = 0;
+                for (int d = -radius; d <= radius; d++) {
+                    int weight = radius + 1 - Math.abs(d);
+                    int k = n + i + d, rgb = colors[k];
+                    r += weight * (rgb >> 16 & 255);
+                    g += weight * (rgb >> 8 & 255);
+                    b += weight * (rgb & 255);
+                    h += weight * heights[k];
+                }
+                int total = (radius + 1) * (radius + 1), idx = j * w + i;
+                col[idx] = 0xFF000000 | r / total << 16 | g / total << 8 | b / total;
+                Vector3d v = p.body((ct.tx * n + i - a) * step, h / (double) total, z);
+                pos[idx * 3] = (float) v.x;
+                pos[idx * 3 + 1] = (float) v.y;
+                pos[idx * 3 + 2] = (float) v.z;
+            }
+        }
+    }
+
     private static Grid grid(ClientTile ct) {
         Planet p = ct.planet;
         int n = PlanetTiles.N, w = PlanetTiles.W, a = PlanetTiles.APRON;
@@ -774,6 +847,7 @@ public final class PlanetView {
                 }
             col = out;
         }
+        if (ct.data != null && polarTile(ct)) filterPolarRows(ct, pos, col);
         float[] nrm = new float[w * w * 3];
         for (int j = 0; j < w; j++)
             for (int i = 0; i < w; i++) {

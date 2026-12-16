@@ -7,9 +7,15 @@
   "mixins": [
     "MinecraftServerAccessor",
     "dh.DhSpaceRequestsMixin",
+    "dh.DhFrameChunkMixin",
     "chunky.ChunkyServerMixin",
     "chunky.ChunkyWorldMixin",
     "ChunkMapMixin",
+    "SeamTrackingMixin",
+    "SeamBlocksMixin",
+    "SeamCollisionMixin",
+    "SeamTickMixin",
+    "SeamEntityMixin",
     "RandomStateMixin",
     "SpaceChunkSaveMixin",
     "LevelLocalSunMixin",
@@ -34,10 +40,17 @@
   },
   "client": [
     "client.ClientLevelSkyMixin",
+    "client.SeamStorageMixin",
+    "client.SeamPacketsMixin",
+    "client.SeamVoxelsMixin",
+    "client.SeamBlockUpdatesMixin",
     "client.SeamlessTransitionMixin",
     "client.SpectatorSpeedMixin",
     "dh.DhCurvatureMixin",
     "dh.DhHighViewMixin",
+    "dh.DhSeamMixin",
+    "dh.DhFramePlayerMixin",
+    "dh.DhFrameCameraMixin",
     "client.HighViewMixin"
   ]
 }

@@ -168,6 +168,15 @@ public final class Transfer {
         TRACKS.keySet().retainAll(seen);
     }
 
+    /** Move the previous sample into the new local frame so a seam jump never counts as flight. */
+    static void rebase(ServerPlayer player, Vec3 before, boolean turn) {
+        Track t = TRACKS.get(player.getUUID());
+        if (t == null || t.level != player.level().dimension()) return;
+        Vec3 offset = t.pos.subtract(before);
+        Vec3 previous = player.position().add(turn ? offset.multiply(-1, 1, -1) : offset);
+        TRACKS.put(player.getUUID(), new Track(t.level, previous, turn ? t.vel.multiply(-1, 1, -1) : t.vel));
+    }
+
     /** The player's velocity now (blocks/tick), as measured; else the entity's own. */
     static Vec3 velocity(Entity e) {
         if (!(e instanceof ServerPlayer)) return e.getDeltaMovement();
