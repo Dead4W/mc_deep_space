@@ -1,5 +1,4 @@
 {
-  "chat.deep_space.dh_surface_only": "[Deep Space] For planets, we recommend selecting %s (SURFACE_ONLY) in Distant Horizons settings to avoid extra chunk generation.",
   "loading.deep_space.creating": "Making the solar system",
   "loading.deep_space.joining": "Entering the solar system",
   "loading.deep_space.sun": "The Sun",
