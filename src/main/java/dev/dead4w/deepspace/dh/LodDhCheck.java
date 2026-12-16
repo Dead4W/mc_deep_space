@@ -56,6 +56,12 @@ public final class LodDhCheck {
             LodDataBuilder.putListInTopDownOrder(copy);
             try {
                 LodDataBuilder.validateOrThrowApiDataColumn(copy);
+                for (DhApiTerrainDataPoint point : copy) {
+                    if (point.blockStateWrapper.isAir()) continue;
+                    if (point.skyLightLevel != 15 || point.blockLightLevel != 0)
+                        throw new IllegalArgumentException("Unexpected surface light at " + x + "," + z + ": " + point);
+                    break;
+                }
             } catch (IllegalArgumentException e) {
                 invalid++;
                 if (error == null) error = e.getMessage();

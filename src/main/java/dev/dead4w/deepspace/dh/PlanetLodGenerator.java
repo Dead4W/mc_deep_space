@@ -175,18 +175,21 @@ public final class PlanetLodGenerator implements IDhApiWorldGenerator {
         BlockState top = wet ? g.floor() : steep ? g.steep() : g.top();
         int min = sm.minY, max = sm.maxY;
         int y = min;
-        y = put(out, y, Math.max(min, h - 3), STONE, bw);
-        y = put(out, y, h, steep ? g.steep() : g.under(), bw);
-        y = put(out, y, h + 1, top, bw);
+        y = put(out, y, Math.max(min, h - 3), STONE, bw, 0);
+        y = put(out, y, h, steep ? g.steep() : g.under(), bw, 0);
+        // DH stores the incident light on the top face of each span. Air alone won't light
+        // the surface. Attenuate skylight by the water depth above the seabed.
+        int surfaceSky = wet ? Math.max(0, 15 - (sm.sea - h - 1)) : 15;
+        y = put(out, y, h + 1, top, bw, surfaceSky);
         if (wet) {
             boolean ice = g.frozen();
-            y = put(out, y, ice ? sm.sea - 1 : sm.sea, WATER, bw);
-            if (ice) y = put(out, y, sm.sea, ICE, bw);
+            y = put(out, y, ice ? sm.sea - 1 : sm.sea, WATER, bw, 15);
+            if (ice) y = put(out, y, sm.sea, ICE, bw, 15);
         } else if (!steep) {
             LodPalette.Trees t = LodPalette.trees(biome);
             if (t.cover() > 0) y = trees(out, y, h, cx, cz, s.col(), t, bw);
         }
-        put(out, y, max, null, bw);
+        put(out, y, max, null, bw, 15);
     }
 
     /**
@@ -210,18 +213,17 @@ public final class PlanetLodGenerator implements IDhApiWorldGenerator {
         if ((r >>> 40) * 0x1.0p-24 >= t.cover()) return y;
         int top = h + t.minH() + (int) ((r >>> 8 & 0xFFFF) % (t.maxH() - t.minH() + 1));
         int bottom = Math.max(h + 1, top - t.depth());
-        if (trunk) y = put(out, y, bottom, t.log(), bw);
-        else y = put(out, y, bottom, null, bw);
-        return put(out, y, top, t.leaves(), bw);
+        if (trunk) y = put(out, y, bottom, t.log(), bw, 15);
+        else y = put(out, y, bottom, null, bw, 15);
+        return put(out, y, top, t.leaves(), bw, 15);
     }
 
     /** Adds [from, to) of {@code state} (null: air), positions relative to the level's bottom; returns {@code to}. */
-    private int put(List<DhApiTerrainDataPoint> out, int from, int to, BlockState state, IDhApiBiomeWrapper biome) {
+    private int put(List<DhApiTerrainDataPoint> out, int from, int to, BlockState state, IDhApiBiomeWrapper biome, int sky) {
         to = Math.min(to, sampler.maxY);
         if (to <= from) return from;
         IDhApiBlockStateWrapper b = state == null ? air : blocks.computeIfAbsent(state,
                 st -> DhApi.Delayed.wrapperFactory.getBlockStateWrapper(new Object[]{st}, wrapper));
-        int sky = state == null ? 15 : 0;
         out.add(DhApiTerrainDataPoint.create((byte) 0, 0, sky, from - sampler.minY, to - sampler.minY, b, biome));
         return to;
     }
