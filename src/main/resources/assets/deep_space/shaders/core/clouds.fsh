@@ -9,6 +9,9 @@ uniform sampler2D Coverage;
 uniform sampler2D Shapes;
 // the world's depth (full resolution; the clouds are drawn at half)
 uniform sampler2D SceneDepth;
+uniform sampler2D PlanetDepth;
+uniform mat4 PlanetInvViewProj;
+uniform int UsePlanetDepth;
 uniform sampler2D DhDepth;
 uniform mat4 DhInvViewProj;
 uniform vec2 DhDepthParams;
@@ -174,6 +177,13 @@ void main() {
         vec4 w = InvViewProj * vec4(ndc, depth * 2.0 - 1.0, 1.0);
         limit = length(w.xyz / w.w);
     }
+    if (UsePlanetDepth != 0) {
+        float d = texture(PlanetDepth, ndc * 0.5 + 0.5).r;
+        if (d < 1.0) {
+            vec4 w = PlanetInvViewProj * vec4(ndc, d * 2.0 - 1.0, 1.0);
+            limit = min(limit, length(w.xyz / w.w));
+        }
+    }
     // DH uses its own depth buffer and projection. Compare distances in world units.
     if (DhDepthParams.x > 0.0) {
         float d = texture(DhDepth, ndc * 0.5 + 0.5).r;
@@ -187,22 +197,12 @@ void main() {
     vec2 g = sphere(dir, centre, Radius);
     if (g.y >= g.x && g.x > 0.0) limit = min(limit, g.x);
 
-    // the stretch of the ray in the layer (the first one: past the horizon it comes out and in again, far off)
+    // Subtract the inner sphere from the visible chord. A grazing ray can cross
+    // the layer twice, seeing distant cloud bases beyond the clear gap.
     vec2 lo = sphere(dir, centre, Radius + Layer.y), hi = sphere(dir, centre, Radius + Layer.z);
-    if (hi.y < hi.x) discard;
-    bool hitsLo = lo.y >= lo.x && lo.x > 0.0;
-    float t0 = 0.0, t1 = hi.y;
-    if (CamAlt < Layer.y) {
-        t0 = lo.y;
-    } else if (CamAlt > Layer.z) {
-        t0 = hi.x;
-        if (hitsLo) t1 = lo.x;
-    } else if (hitsLo) {
-        t1 = lo.x;
-    }
-    t0 = max(t0, 0.0);
-    t1 = min(t1, limit);
-    if (t1 <= t0) discard;
+    float start = max(0.0, hi.x), end = min(limit, hi.y);
+    if (end <= start) discard;
+    bool gap = lo.y > lo.x && lo.y > start && lo.x < end;
 
     vec3 sunCol = light(SunDir.y);
     float day = smoothstep(-0.12, 0.2, SunDir.y);
@@ -217,45 +217,50 @@ void main() {
 
     vec3 col = vec3(0.0);
     float T = 1.0;
-    float first = -1.0;
     // the samples at fixed distances from the camera (20 blocks apart to 670, then each 3% further), so they do not
     // crawl over the clouds as the ray's entry moves (shimmer); a fixed dither per pixel between them
     // (interleaved gradient noise: even over a few pixels, so the blur after (clouds_blit) evens it out)
     float jitter = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
     const float KNEE = 20.0 / 0.03;
-    float k = t0 < KNEE ? floor(t0 / 20.0) : floor(log(t0 / KNEE) / log(1.03));
-    float t = t0 < KNEE ? k * 20.0 : KNEE * pow(1.03, k);
-    float dt = 0.0;
-    for (int i = 0; i < 180; i++) {
-        dt = max(20.0, t * 0.03);
-        float ts = t + dt * jitter;
-        t += dt;
-        if (ts < t0) continue;
-        if (ts >= t1) break;
-        vec3 m = toMap(dir * ts);
-        float d = density(m, dt, ts);
-        if (d > 0.001) {
-            if (first < 0.0) first = ts;
-            // light: how much cloud lies towards the sun (the bases dark under thick clouds, the tops bright)
-            // (three samples out to 700 blocks: the middles of big clouds in their own shadow)
-            float od = density(m + SunDir * 60.0, 40.0, ts) * 100.0 + density(m + SunDir * 220.0, 120.0, ts) * 200.0
-                    + density(m + SunDir * 700.0, 300.0, ts) * 450.0;
-            float lit = exp(-od * 0.012);
-            // a little light makes it in even deep (the many scatterings), dark crevices at the very edge (powder)
-            float powder = 1.0 - exp(-d * 2.5);
-            float hgt = clamp((m.y - Layer.y) / (Layer.z - Layer.y), 0.0, 1.0);
-            vec3 c = sunCol * (lit * phase + 0.3 * exp(-od * 0.002)) * mix(0.7, 1.0, powder)
-                    + ambient * (0.55 + 0.45 * hgt);
-            // a film's curve: bright parts roll off instead of clipping to flat white
-            c = vec3(1.0) - exp(-c * 2.2);
-            // far off, into the haze, and thinner
-            float fade = smoothstep(12000.0, FAR, ts);
-            c = mix(c, haze, fade * 0.75);
-            float ext = exp(-d * dt * 0.012 * (1.0 - fade * 0.6));
-            col += T * (1.0 - ext) * c;
-            T *= ext;
-            if (T < 0.02) break;
+    for (int segment = 0; segment < 2; segment++) {
+        float t0 = segment == 0 ? start : lo.y;
+        float t1 = segment == 0 && gap ? lo.x : end;
+        if (t1 > t0) {
+            float k = t0 < KNEE ? floor(t0 / 20.0) : floor(log(t0 / KNEE) / log(1.03));
+            float t = t0 < KNEE ? k * 20.0 : KNEE * pow(1.03, k);
+            float dt = 0.0;
+            for (int i = 0; i < 180; i++) {
+                dt = max(20.0, t * 0.03);
+                float ts = t + dt * jitter;
+                t += dt;
+                if (ts < t0) continue;
+                if (ts >= t1) break;
+                vec3 m = toMap(dir * ts);
+                float d = density(m, dt, ts);
+                if (d > 0.001) {
+                    // light: how much cloud lies towards the sun (the bases dark under thick clouds, the tops bright)
+                    // (three samples out to 700 blocks: the middles of big clouds in their own shadow)
+                    float od = density(m + SunDir * 60.0, 40.0, ts) * 100.0 + density(m + SunDir * 220.0, 120.0, ts) * 200.0
+                            + density(m + SunDir * 700.0, 300.0, ts) * 450.0;
+                    float lit = exp(-od * 0.012);
+                    // a little light makes it in even deep (the many scatterings), dark crevices at the very edge (powder)
+                    float powder = 1.0 - exp(-d * 2.5);
+                    float hgt = clamp((m.y - Layer.y) / (Layer.z - Layer.y), 0.0, 1.0);
+                    vec3 c = sunCol * (lit * phase + 0.3 * exp(-od * 0.002)) * mix(0.7, 1.0, powder)
+                            + ambient * (0.55 + 0.45 * hgt);
+                    // a film's curve: bright parts roll off instead of clipping to flat white
+                    c = vec3(1.0) - exp(-c * 2.2);
+                    // far off, into the haze, and thinner
+                    float fade = smoothstep(12000.0, FAR, ts);
+                    c = mix(c, haze, fade * 0.75);
+                    float ext = exp(-d * dt * 0.012 * (1.0 - fade * 0.6));
+                    col += T * (1.0 - ext) * c;
+                    T *= ext;
+                    if (T < 0.02) break;
+                }
+            }
         }
+        if (!gap || T < 0.02) break;
     }
     float alpha = 1.0 - T;
     if (alpha <= 0.002) discard;

@@ -407,6 +407,8 @@ public final class PlanetView {
             }
             draw(e, v, eye, proj, v.onPlanet ? 0 : haze, v.onPlanet ? hole : 0, drawn);
         }
+        if (views.stream().anyMatch(v -> v.onPlanet && Clouds.amount(v.planet) > 0))
+            Clouds.capturePlanetDepth(proj, e.getModelViewMatrix());
         // the real world is drawn over the planets: forget their depth
         RenderSystem.clear(GL11.GL_DEPTH_BUFFER_BIT, Minecraft.ON_OSX);
         if (now % 1000 < 20) evict(now);

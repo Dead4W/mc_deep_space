@@ -56,6 +56,23 @@ public final class Clouds {
     /** The clouds at half resolution, before they are blurred onto the screen. */
     private static TextureTarget target;
 
+    private static TextureTarget planetDepth;
+    private static final Matrix4f planetInverse = new Matrix4f();
+    private static boolean planetRendered;
+
+    // PlanetView clears depth before vanilla draws. Keep the mesh depth with its own projection.
+    static void capturePlanetDepth(Matrix4f projection, Matrix4f view) {
+        RenderTarget main = Minecraft.getInstance().getMainRenderTarget();
+        if (planetDepth == null)
+            planetDepth = new TextureTarget(main.width, main.height, true, Minecraft.ON_OSX);
+        else if (planetDepth.width != main.width || planetDepth.height != main.height)
+            planetDepth.resize(main.width, main.height, Minecraft.ON_OSX);
+        planetDepth.copyDepthFrom(main);
+        main.bindWrite(false);
+        planetInverse.set(projection).mul(view).invert();
+        planetRendered = true;
+    }
+
     private static final Matrix4f dhInverse = new Matrix4f();
     private static boolean dhRendered;
 
@@ -162,6 +179,8 @@ public final class Clouds {
     @SubscribeEvent
     static void render(RenderLevelStageEvent e) {
         if (e.getStage() != RenderLevelStageEvent.Stage.AFTER_WEATHER) return;
+        boolean usePlanet = planetRendered;
+        planetRendered = false;
         boolean useDh = dhRendered;
         dhRendered = false;
         if (shader == null) return;
@@ -232,6 +251,9 @@ public final class Clouds {
         target.clear(Minecraft.ON_OSX);
         target.bindWrite(true);
         shader.setSampler("SceneDepth", main.getDepthTextureId());
+        shader.setSampler("PlanetDepth", usePlanet ? planetDepth.getDepthTextureId() : main.getDepthTextureId());
+        shader.safeGetUniform("PlanetInvViewProj").set(planetInverse);
+        shader.safeGetUniform("UsePlanetDepth").set(usePlanet ? 1 : 0);
         var proxy = DhApi.Delayed.renderProxy;
         var depth = useDh && proxy != null ? proxy.getDhDepthTextureGlId() : null;
         boolean valid = depth != null && depth.success && depth.payload != null && depth.payload > 0;
