@@ -29,6 +29,8 @@ Distant Horizons uses its configured thread count from startup, keeps its own se
 
 ## Far terrain (Distant Horizons)
 
+Space sectors skip distant generation and network LOD requests. Chunky excludes them from its world selection and skips direct pre-generation requests. Ordinary player chunk loading and planet generation continue as usual.
+
 On each planet, Deep Space replaces Distant Horizons' world generator with its own (`dev.dead4w.deepspace.dh`). It generates no chunks.
 
 - **Ground height:**

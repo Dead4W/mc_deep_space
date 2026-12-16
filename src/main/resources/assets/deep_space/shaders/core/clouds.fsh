@@ -9,6 +9,9 @@ uniform sampler2D Coverage;
 uniform sampler2D Shapes;
 // the world's depth (full resolution; the clouds are drawn at half)
 uniform sampler2D SceneDepth;
+uniform sampler2D DhDepth;
+uniform mat4 DhInvViewProj;
+uniform vec2 DhDepthParams;
 
 // clip space -> camera-relative world (the camera's turn only)
 uniform mat4 InvViewProj;
@@ -170,6 +173,15 @@ void main() {
     if (depth < 1.0) {
         vec4 w = InvViewProj * vec4(ndc, depth * 2.0 - 1.0, 1.0);
         limit = length(w.xyz / w.w);
+    }
+    // DH uses its own depth buffer and projection. Compare distances in world units.
+    if (DhDepthParams.x > 0.0) {
+        float d = texture(DhDepth, ndc * 0.5 + 0.5).r;
+        if (d != DhDepthParams.y) {
+            float z = (d - 1.0) * DhDepthParams.x + 1.0;
+            vec4 w = DhInvViewProj * vec4(ndc, z, 1.0);
+            limit = min(limit, length(w.xyz / w.w));
+        }
     }
     vec3 centre = vec3(0.0, -(Radius + CamAlt), 0.0);
     vec2 g = sphere(dir, centre, Radius);

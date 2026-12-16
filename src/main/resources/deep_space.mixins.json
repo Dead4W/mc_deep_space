@@ -6,6 +6,9 @@
   "compatibilityLevel": "JAVA_21",
   "mixins": [
     "MinecraftServerAccessor",
+    "dh.DhSpaceRequestsMixin",
+    "chunky.ChunkyServerMixin",
+    "chunky.ChunkyWorldMixin",
     "ChunkMapMixin",
     "RandomStateMixin",
     "SpaceChunkSaveMixin",
@@ -16,6 +19,7 @@
     "ServerLevelLocalSkyMixin",
     "BlockEntityLocalSkyMixin",
     "ServerLevelSleepMixin",
+    "PlanetBedMixin",
     "FastFlightChunksMixin",
     "PlayerChunkLoadMixin",
     "ChunkSurfaceAsyncMixin",

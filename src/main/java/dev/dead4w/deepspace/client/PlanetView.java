@@ -612,7 +612,11 @@ public final class PlanetView {
     @SubscribeEvent
     static void clock(net.neoforged.neoforge.client.event.RenderFrameEvent.Pre e) {
         ClientLevel level = Minecraft.getInstance().level;
-        if (level != null) Planet.clientTime(level.getDayTime() + e.getPartialTick().getGameTimeDeltaPartialTick(false));
+        if (level != null) {
+            float rate = level.getDayTimePerTick();
+            Planet.clientTime(level.getDayTime() + e.getPartialTick().getGameTimeDeltaPartialTick(false)
+                    * (rate < 0 ? 1f : rate));
+        }
     }
 
     @SubscribeEvent

@@ -10,9 +10,24 @@
         },
         {
             "name": "SceneDepth"
+        },
+        {
+            "name": "DhDepth"
         }
     ],
     "uniforms": [
+        {
+            "name": "DhInvViewProj",
+            "type": "matrix4x4",
+            "count": 16,
+            "values": [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]
+        },
+        {
+            "name": "DhDepthParams",
+            "type": "float",
+            "count": 2,
+            "values": [0, 1]
+        },
         {
             "name": "InvViewProj",
             "type": "matrix4x4",

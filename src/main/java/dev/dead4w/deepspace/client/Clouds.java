@@ -1,6 +1,12 @@
 package dev.dead4w.deepspace.client;
 
 import com.mojang.blaze3d.pipeline.RenderTarget;
+import com.seibel.distanthorizons.api.DhApi;
+import com.seibel.distanthorizons.api.enums.config.EDhApiDepthRange;
+import com.seibel.distanthorizons.api.methods.events.DhApiEventRegister;
+import com.seibel.distanthorizons.api.methods.events.abstractEvents.DhApiBeforeApplyShaderRenderEvent;
+import com.seibel.distanthorizons.api.methods.events.sharedParameterObjects.DhApiCancelableEventParam;
+import com.seibel.distanthorizons.api.methods.events.sharedParameterObjects.DhApiRenderParam;
 import com.mojang.blaze3d.pipeline.TextureTarget;
 import com.mojang.blaze3d.platform.GlStateManager;
 import com.mojang.blaze3d.systems.RenderSystem;
@@ -49,6 +55,20 @@ public final class Clouds {
     private static VertexBuffer quad;
     /** The clouds at half resolution, before they are blurred onto the screen. */
     private static TextureTarget target;
+
+    private static final Matrix4f dhInverse = new Matrix4f();
+    private static boolean dhRendered;
+
+    static void initDepth() {
+        DhApiEventRegister.on(DhApiBeforeApplyShaderRenderEvent.class, new DhApiBeforeApplyShaderRenderEvent() {
+            @Override
+            public void beforeRender(DhApiCancelableEventParam<DhApiRenderParam> event) {
+                // DH stores rows first, JOML stores columns first.
+                dhInverse.set(event.value.dhInverseMvmProjectionMatrix.getValuesAsArray()).transpose();
+                dhRendered = true;
+            }
+        });
+    }
 
     public static void shaders(RegisterShadersEvent e) {
         try {
@@ -141,7 +161,10 @@ public final class Clouds {
 
     @SubscribeEvent
     static void render(RenderLevelStageEvent e) {
-        if (e.getStage() != RenderLevelStageEvent.Stage.AFTER_WEATHER || shader == null) return;
+        if (e.getStage() != RenderLevelStageEvent.Stage.AFTER_WEATHER) return;
+        boolean useDh = dhRendered;
+        dhRendered = false;
+        if (shader == null) return;
         var mc = Minecraft.getInstance();
         if (mc.level == null) return;
         Planet p = Planet.of(mc.level.dimension());
@@ -209,6 +232,14 @@ public final class Clouds {
         target.clear(Minecraft.ON_OSX);
         target.bindWrite(true);
         shader.setSampler("SceneDepth", main.getDepthTextureId());
+        var proxy = DhApi.Delayed.renderProxy;
+        var depth = useDh && proxy != null ? proxy.getDhDepthTextureGlId() : null;
+        boolean valid = depth != null && depth.success && depth.payload != null && depth.payload > 0;
+        shader.setSampler("DhDepth", valid ? depth.payload : main.getDepthTextureId());
+        shader.safeGetUniform("DhInvViewProj").set(dhInverse);
+        // Scale zero disables the second depth test when DH skipped this frame.
+        float scale = !valid ? 0f : proxy.getDepthRange() == EDhApiDepthRange.ZERO_TO_POS_ONE ? 1f : 2f;
+        shader.safeGetUniform("DhDepthParams").set(scale, valid ? proxy.getDepthDirection().farDepth : 1f);
         RenderSystem.disableDepthTest();
         RenderSystem.depthMask(false);
         RenderSystem.disableCull();
