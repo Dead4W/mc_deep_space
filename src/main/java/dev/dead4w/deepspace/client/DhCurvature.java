@@ -1,10 +1,13 @@
 package dev.dead4w.deepspace.client;
 
 import com.seibel.distanthorizons.api.DhApi;
+import com.seibel.distanthorizons.core.config.Config;
 import dev.dead4w.deepspace.DeepSpace;
 import dev.dead4w.deepspace.planet.Planet;
 import dev.dead4w.deepspace.planet.Space;
+import net.minecraft.ChatFormatting;
 import net.minecraft.client.Minecraft;
+import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.world.level.Level;
 import net.neoforged.api.distmarker.Dist;
@@ -44,17 +47,31 @@ public final class DhCurvature {
     }
 
     private static boolean noClouds;
+    private static boolean warned;
+
+    @SubscribeEvent
+    static void loggedOut(net.neoforged.neoforge.client.event.ClientPlayerNetworkEvent.LoggingOut e) {
+        warned = false;
+    }
 
     @SubscribeEvent
     static void tick(ClientTickEvent.Post e) {
-        var level = Minecraft.getInstance().level;
+        var mc = Minecraft.getInstance();
+        var level = mc.level;
         if (!noClouds && DhApi.Delayed.configs != null) {
             // DH's own clouds (a few hundred blocks up): ours are 3 000 blocks up (Clouds)
-            com.seibel.distanthorizons.core.config.Config.Client.Advanced.Graphics.GenericRendering.enableCloudRendering
+            Config.Client.Advanced.Graphics.GenericRendering.enableCloudRendering
                     .setApiValue(false, DeepSpace.MOD_ID);
             noClouds = true;
         }
         ResourceKey<Level> dim = level == null ? null : level.dimension();
+        if (!warned && dim != null && mc.player != null && DhApi.Delayed.configs != null
+                && Planet.of(dim) != null && Config.Common.WorldGenerator.generatorPlan.get().chunkGenEnabled) {
+            mc.gui.getChat().addMessage(Component.translatable("chat.deep_space.dh_surface_only",
+                    Component.translatable("distanthorizons.config.enum.EDhApiGeneratorPlan.SURFACE_ONLY"))
+                    .withStyle(ChatFormatting.YELLOW));
+            warned = true;
+        }
         if (dim == applied) return;
         var configs = DhApi.Delayed.configs;
         if (configs == null) return; // DH not up yet

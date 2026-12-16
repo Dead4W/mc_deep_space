@@ -1,4 +1,5 @@
 {
+  "chat.deep_space.dh_surface_only": "[Deep Space] Для планет рекомендуем выбрать в настройках Distant Horizons режим «%s» (SURFACE_ONLY), чтобы избежать лишней генерации чанков.",
   "loading.deep_space.creating": "Создание солнечной системы",
   "loading.deep_space.joining": "Вход в солнечную систему",
   "loading.deep_space.sun": "Солнце",
