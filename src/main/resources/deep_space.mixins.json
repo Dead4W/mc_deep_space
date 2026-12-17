@@ -32,7 +32,10 @@
     "ChunkUnloadSpinMixin",
     "FastFlyingMixin",
     "sable.SableMoveBlocksMixin",
+    "sable.SablePilotLoadingMixin",
+    "sable.SablePilotTrackingMixin",
     "sable.SableSectorPhysicsMixin",
+    "sable.SableSpaceHeightMixin",
     "sable.SableSpaceGravityMixin"
   ],
   "injectors": {
