@@ -447,7 +447,10 @@ public final class PlanetView {
         // camera (angles kept: the horizon and what it hides stay), so it meets the chunks and DH's ground
         else mv.scale((float) (1 / Planet.SIZE));
 
-        float[] fog = v.onPlanet ? fog(Minecraft.getInstance().level, v) : new float[]{1e9f, 2e9f};
+        double orbit = orbitalBlend(v);
+        float[] fog = fog(Minecraft.getInstance().level, v);
+        // Fade fog density as well, keeping the ground clear at the crossing.
+        fog[1] = (float) (1 / ((1 - orbit) / fog[1] + orbit / 2e9));
         fog = new float[]{fog[0] * (float) Planet.SIZE, fog[1] * (float) Planet.SIZE}; // map blocks → the mesh's
         float oldStart = RenderSystem.getShaderFogStart(), oldEnd = RenderSystem.getShaderFogEnd();
         FogShape oldShape = RenderSystem.getShaderFogShape();
@@ -457,7 +460,7 @@ public final class PlanetView {
 
         shader.safeGetUniform("PlanetMat").set(planetMat);
         shader.safeGetUniform("SunDir").set((float) sun.x, (float) sun.y, (float) sun.z);
-        shader.safeGetUniform("Ambient").set(v.onPlanet ? 0.22f : 0.06f);
+        shader.safeGetUniform("Ambient").set((float) (0.22 - 0.16 * orbit));
         shader.safeGetUniform("Haze").set(haze);
         // eclipses: the Moon in the Overworld's shadow, the Moon's shadow on the Overworld
         Planet occ = occluder(p);
@@ -982,6 +985,14 @@ public final class PlanetView {
     }
 
     // ---- haze ----------------------------------------------------------------------------------------------------
+
+    // Reach space lighting by the lower arrival height so neither direction of transfer changes it.
+    private static double orbitalBlend(View v) {
+        if (!v.onPlanet) return 1;
+        double arrival = v.planet.spaceY() * Planet.ENTRY_DOWN - v.planet.seaLevel();
+        double t = Math.clamp((v.alt / arrival - 0.25) / 0.75, 0.0, 1.0);
+        return t * t * (3 - 2 * t);
+    }
 
     /** Fog start/end for terrain and the far planet: thinner air, farther haze; none in space. */
     public static float[] fog(Level level, View v) {
