@@ -17,10 +17,15 @@ public final class SpaceGravity {
 
     /** Acceleration at a space position, blocks/s². */
     public static Vector3d at(Vector3dc pos, Vector3d dest) {
+        return at(pos, Planet.time(), dest);
+    }
+
+    /** Acceleration at a space position at day time {@code time} (the planets where they are then), blocks/s². */
+    public static Vector3d at(Vector3dc pos, double time, Vector3d dest) {
         dest.zero();
         for (Planet p : Planet.all()) {
             double edge = p.spaceRadius(p.spaceY());
-            Vector3d c = p.center();
+            Vector3d c = p.centerAt(time);
             double dx = c.x - pos.x(), dy = c.y - pos.y(), dz = c.z - pos.z();
             double r = Math.sqrt(dx * dx + dy * dy + dz * dz);
             if (r < 1) continue;

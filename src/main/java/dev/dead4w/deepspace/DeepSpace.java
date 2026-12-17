@@ -16,6 +16,7 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.level.biome.BiomeSource;
 import net.minecraft.world.level.levelgen.DensityFunction;
 import net.neoforged.bus.api.IEventBus;
+import net.neoforged.fml.ModList;
 import net.neoforged.fml.common.Mod;
 import net.neoforged.fml.loading.FMLEnvironment;
 import net.neoforged.neoforge.network.event.RegisterPayloadHandlersEvent;
@@ -47,6 +48,7 @@ public final class DeepSpace {
         BIOME_SOURCES.register(modBus);
         modBus.addListener(DeepSpace::payloads);
         dev.dead4w.deepspace.dh.DhCompat.init();
+        if (ModList.get().isLoaded("computercraft")) dev.dead4w.deepspace.compat.ComputerCraftCompat.init();
         if (FMLEnvironment.dist.isClient()) dev.dead4w.deepspace.client.DeepSpaceClient.init(modBus);
     }
 

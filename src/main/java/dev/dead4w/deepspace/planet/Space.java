@@ -146,12 +146,17 @@ public final class Space {
      * holding it. The spheres {@code now} is in are left only a little past their edge ({@link #KEEP}).
      */
     public static @Nullable Planet frameAt(Vector3dc global, @Nullable Planet now) {
+        return frameAt(global, now, Planet.time());
+    }
+
+    /** {@link #frameAt(Vector3dc, Planet)} at day time {@code time} (the bodies where they are then). */
+    public static @Nullable Planet frameAt(Vector3dc global, @Nullable Planet now, double time) {
         Planet f = null;
         outer:
         while (true) {
             for (Planet c : Planet.children(f)) {
                 double r = c.soi() * (now != null && now.within(c) ? KEEP : 1);
-                if (c.center().distanceSquared(global) < r * r) {
+                if (c.centerAt(time).distanceSquared(global) < r * r) {
                     f = c;
                     continue outer;
                 }

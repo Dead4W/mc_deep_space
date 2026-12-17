@@ -1,8 +1,11 @@
 package dev.dead4w.deepspace.api;
 
+import dev.dead4w.deepspace.planet.Space;
+import dev.ryanhcode.sable.Sable;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.phys.Vec3;
 import org.joml.Vector3d;
 import org.joml.Vector3dc;
 
@@ -15,6 +18,16 @@ import java.util.function.Supplier;
  */
 public final class DeepSpaceHooks {
     private DeepSpaceHooks() {}
+
+    /**
+     * Coordinates for display. In space the origin is the Sun, including for positions on Sable ships.
+     * Outside space this returns the supplied coordinates.
+     */
+    public static Vector3d displayPosition(Level level, Vec3 position) {
+        if (!Space.is(level)) return new Vector3d(position.x, position.y, position.z);
+        Vec3 projected = Sable.HELPER.projectOutOfSubLevel(level, position);
+        return Space.toGlobal(level.dimension(), projected.x, projected.y, projected.z);
+    }
 
     /** Extra gravity at a point of a level (blocks/s², world frame), e.g. artificial gravity generators. */
     @FunctionalInterface

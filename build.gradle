@@ -16,6 +16,10 @@ java.toolchain.languageVersion = JavaLanguageVersion.of(21)
 
 repositories {
     exclusiveContent {
+        forRepository { maven { url = 'https://maven.squiddev.cc' } }
+        filter { includeGroup 'cc.tweaked' }
+    }
+    exclusiveContent {
         forRepository { maven { url = 'https://api.modrinth.com/maven' } }
         filter { includeGroup 'maven.modrinth' }
     }
@@ -27,6 +31,9 @@ configurations {
     modJars
     compileOnly.extendsFrom modJars
     localRuntime.extendsFrom modJars
+    // Mods we work with when they are there (compat/): compiled against, not needed
+    optionalMods
+    compileOnly.extendsFrom optionalMods
 }
 
 dependencies {
@@ -34,14 +41,22 @@ dependencies {
     modJars "maven.modrinth:sable:${sable_version}"
     // Distant Horizons: far terrain on planets (our own LOD generator, dev.dead4w.deepspace.dh)
     modJars "maven.modrinth:distanthorizons:${dh_version}"
+    // JourneyMap: its API (nested in the mod) for compat/JourneyMapCompat
+    optionalMods "maven.modrinth:journeymap:${journeymap_version}"
+    optionalMods "cc.tweaked:cc-tweaked-${minecraft_version}-forge-api:${cc_tweaked_version}"
     compileOnly fileTree(dir: layout.buildDirectory.dir('jarjar'), include: '*.jar')
 }
 
-// Nested libraries of Sable (companion, Veil, Rapier bindings) for compilation
+// Nested libraries of Sable (companion, Veil, Rapier bindings) and JourneyMap's API, for compilation
 def extractJarJar = tasks.register('extractJarJar', Copy) {
     def mods = configurations.modJars
+    def optional = configurations.optionalMods
     from({ mods.files.findAll { it.name.startsWith('sable') }.collect { zipTree(it) } }) {
         include 'META-INF/jarjar/*.jar'
+        eachFile { path = name }
+    }
+    from({ optional.files.findAll { it.name.startsWith('journeymap') }.collect { zipTree(it) } }) {
+        include 'META-INF/jarjar/journeymap-api*.jar'
         eachFile { path = name }
     }
     includeEmptyDirs = false
@@ -65,6 +80,8 @@ neoForge {
             jvmArgument '-Xmx8G'
             // ./gradlew runClient -PquickPlay=localhost: straight into that server
             if (project.hasProperty('quickPlay')) programArguments.addAll('--quickPlayMultiplayer', project.property('quickPlay').toString())
+            // ./gradlew runClient -PquickPlayWorld='New World': straight into that single player world
+            if (project.hasProperty('quickPlayWorld')) programArguments.addAll('--quickPlaySingleplayer', project.property('quickPlayWorld').toString())
         }
         server {
             server()

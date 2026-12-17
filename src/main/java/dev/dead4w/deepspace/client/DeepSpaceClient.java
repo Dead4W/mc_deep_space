@@ -11,5 +11,9 @@ public final class DeepSpaceClient {
         Clouds.initDepth();
         modBus.addListener(Clouds::shaders);
         modBus.addListener(PlanetSky::effects);
+        modBus.addListener(dev.dead4w.deepspace.client.map.MapKeys::register);
+        modBus.addListener(dev.dead4w.deepspace.client.map.SpaceMinimap::register);
+        if (net.neoforged.fml.ModList.get().isLoaded("journeymap"))
+            net.neoforged.neoforge.common.NeoForge.EVENT_BUS.addListener(dev.dead4w.deepspace.compat.JourneyMapCompat::opening);
     }
 }
