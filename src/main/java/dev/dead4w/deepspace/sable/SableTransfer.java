@@ -57,12 +57,16 @@ public final class SableTransfer {
         if (blocks.isEmpty() || blocks.size() > MAX_BLOCKS) return false;
 
         Vector3d srcPos = new Vector3d(src.logicalPose().position());
-        Quaterniond turn = t.turn();
+        Quaterniond turn = new Quaterniond(t.turn()).normalize();
         Quaterniond q = new Quaterniond(turn).mul(src.logicalPose().orientation());
         RigidBodyHandle h = RigidBodyHandle.of(src);
-        // Sable's velocities are per second; the target's push and spin per tick (speeds scaled: Target.scale)
-        Vector3d v = t.velocity(h == null ? new Vector3d() : h.getLinearVelocity(new Vector3d()), 20);
-        Vector3d w = (h == null ? new Vector3d() : turn.transform(h.getAngularVelocity(new Vector3d()))).add(new Vector3d(t.spin()).mul(20));
+        if (h == null || !h.isValid()) return false;
+        Vector3d linear = h.getLinearVelocity(new Vector3d());
+        Vector3d angular = h.getAngularVelocity(new Vector3d());
+        // The ship keeps its block dimensions and rates in both directions. Rotate
+        // both vectors with the hull, without adding the rotating map's velocity.
+        Vector3d v = turn.transform(new Vector3d(linear));
+        Vector3d w = turn.transform(new Vector3d(angular));
 
         // who is aboard: everything in the ship's box (found before the blocks leave)
         var b = src.boundingBox();
@@ -102,13 +106,23 @@ public final class SableTransfer {
         dst.logicalPose().orientation().set(q);
         pipeline.teleport(dst, dst.logicalPose().position(), dst.logicalPose().orientation());
         RigidBodyHandle dh = RigidBodyHandle.of(dst);
-        if (dh != null && dh.isValid()) dh.addLinearAndAngularVelocity(v, w);
+        if (dh != null && dh.isValid()) {
+            // Sable adds a delta. Account for any motion already present after assembly.
+            dh.addLinearAndAngularVelocity(v.sub(dh.getLinearVelocity(new Vector3d())),
+                    w.sub(dh.getAngularVelocity(new Vector3d())));
+            DeepSpace.LOG.info("Ship motion {} -> {}: {} -> {} blocks/s, {} -> {} rad/s",
+                    from.dimension().location(), to.dimension().location(),
+                    linear.length(), dh.getLinearVelocity(new Vector3d()).length(),
+                    angular.length(), dh.getAngularVelocity(new Vector3d()).length());
+        } else {
+            DeepSpace.LOG.warn("Ship arrived without a valid physics handle in {}", to.dimension().location());
+        }
         dst.updateLastPose();
 
         for (Mount mount : mounts) mount.transfer(dst, t);
         for (Entity e : riders) {
             Vector3d off = turn.transform(new Vector3d(e.getX(), e.getY(), e.getZ()).sub(srcPos));
-            Transfer.teleport(e, to, new Vector3d(t.pos()).add(off), turn, t.push(), t.scale());
+            Transfer.teleport(e, to, new Vector3d(t.pos()).add(off), turn);
         }
         DeepSpace.LOG.info("Ship of {} blocks moved {} {} -> {} {}", blocks.size(), from.dimension().location(),
                 fmt(srcPos), to.dimension().location(), fmt(t.pos()));

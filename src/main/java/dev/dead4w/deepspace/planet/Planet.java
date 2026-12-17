@@ -69,7 +69,7 @@ public final class Planet {
      * keep the real one (the Overworld's: 2²⁰ around, x within ±524 288, so Sable stays precise). A planet's map,
      * ground and air and everything in it, is its space self scaled down by SIZE: map point (x, y, z) is in space at
      * SIZE × (map radius + height) in the direction of (x, z), so a block of the map is SIZE blocks of space, and
-     * from height h over the map the planet looks as from SIZE·h over its globe. Speeds are scaled at the crossing.
+     * from height h over the map the planet looks as from SIZE·h over its globe. Free entity speeds scale at the crossing. Ships retain their speed.
      */
     public static final double SIZE = 3;
     /** 1 astronomical unit in blocks (≈ 3.92 billion). */

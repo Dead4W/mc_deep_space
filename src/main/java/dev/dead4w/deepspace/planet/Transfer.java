@@ -247,8 +247,9 @@ public final class Transfer {
             if (e instanceof ServerPlayer sp) sp.connection.send(new dev.dead4w.deepspace.network.PlayerMotionPayload(vel.x, vel.y, vel.z));
             return;
         }
+        var source = e.level().dimension().location();
         Entity moved = e.changeDimension(new DimensionTransition(to, at, vel, yaw, pitch, DimensionTransition.DO_NOTHING));
-        DeepSpace.LOG.info("{} moved {} -> {} ({}), {} blocks/s", e.getName().getString(), e.level().dimension().location(),
+        DeepSpace.LOG.info("{} moved {} -> {} ({}), {} blocks/s", e.getName().getString(), source,
                 to.dimension().location(), String.format(java.util.Locale.ROOT, "%.0f %.0f %.0f", at.x, at.y, at.z),
                 String.format(java.util.Locale.ROOT, "%.1f", vel.length() * 20));
         if (moved instanceof ServerPlayer pl) {
