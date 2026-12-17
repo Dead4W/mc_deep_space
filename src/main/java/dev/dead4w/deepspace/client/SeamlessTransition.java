@@ -21,6 +21,7 @@ public final class SeamlessTransition extends ReceivingLevelScreen {
     public static boolean between(@org.jetbrains.annotations.Nullable net.minecraft.resources.ResourceKey<net.minecraft.world.level.Level> to,
                                   @org.jetbrains.annotations.Nullable net.minecraft.resources.ResourceKey<net.minecraft.world.level.Level> from) {
         if (to == null || from == null) return false;
+        if (to != from && Planet.of(to) != null && Planet.of(to) == Planet.of(from)) return true;
         boolean a = Space.is(to), b = Space.is(from);
         return a && b || a && Planet.of(from) != null || b && Planet.of(to) != null;
     }

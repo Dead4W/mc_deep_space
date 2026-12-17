@@ -23,7 +23,7 @@ public final class DhCompat {
                 var wrapper = event.value.levelWrapper;
                 if (!(wrapper.getWrappedMcObject() instanceof ServerLevel level)) return;
                 Planet planet = Planet.of(level.dimension());
-                if (planet == null) return;
+                if (planet == null || Planet.isOrbit(level.dimension())) return;
                 var result = DhApi.worldGenOverrides.registerWorldGeneratorOverride(wrapper, new PlanetLodGenerator(wrapper, level, planet));
                 if (result.success) DeepSpace.LOG.info("Distant Horizons: planet LOD generator for {}", level.dimension().location());
                 else DeepSpace.LOG.warn("Distant Horizons: could not set the planet LOD generator for {}: {}",

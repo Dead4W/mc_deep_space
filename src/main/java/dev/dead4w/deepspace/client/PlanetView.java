@@ -342,7 +342,8 @@ public final class PlanetView {
         Eye eye = eye(level, cam);
         long now = System.currentTimeMillis();
         built = 0;
-        double hole = eye.home() != null ? loadedRadius(level, cam, mc.options.getEffectiveRenderDistance()) : 0;
+        boolean surface = eye.home() != null && !Planet.isOrbit(level.dimension());
+        double hole = surface ? loadedRadius(level, cam, mc.options.getEffectiveRenderDistance()) : 0;
 
         // one depth range for all planets, so the ground hides a moon under the horizon
         double near = Double.MAX_VALUE, far = 0;
@@ -351,7 +352,7 @@ public final class PlanetView {
             View v = view(p, eye, cam);
             // the ground is Distant Horizons' here, as far as it draws; high up the horizon is farther than that,
             // and the mesh goes on round it (drawn outside DH's circle)
-            if (v.onPlanet && DhCurvature.rendering() && !SeamHorizon.waiting(p, cam)) {
+            if (surface && v.onPlanet && DhCurvature.rendering() && !SeamHorizon.waiting(p, cam)) {
                 double dh = DhCurvature.radius();
                 if (Math.sqrt(2 * p.mapRadius() * Math.max(0, v.alt)) < dh) continue;
                 // DH keeps its LODs by their distance from the camera, height included: from some thousands of blocks

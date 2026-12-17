@@ -379,12 +379,12 @@ public final class PlanetTiles {
     /** A client wants these tiles of a planet. Far-off requests (not near the player) are ignored, except level 0. */
     public static void request(ServerPlayer player, ResourceKey<Level> dim, List<int[]> tiles) {
         Planet p = Planet.of(dim);
-        if (p == null || !running) return;
+        if (p == null || dim != p.dimension() || !running) return;
         // where the player is on this planet's map: from the planet itself, from space, or from another planet
         // (its sky shows this one: the whole globe is asked for from there)
         double px, pz;
         Planet home = Planet.of(player.level().dimension());
-        if (player.level().dimension() == dim) {
+        if (home == p) {
             px = player.getX();
             pz = player.getZ();
         } else if (dev.dead4w.deepspace.planet.Space.is(player.level().dimension()) || home != null) {

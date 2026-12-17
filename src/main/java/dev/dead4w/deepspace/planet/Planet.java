@@ -22,7 +22,7 @@ import java.util.Map;
  * the sun's size and the maps are real at {@link #PER_KM}; in space the planets are {@link #SIZE} times their size.
  */
 public final class Planet {
-    private final ResourceKey<Level> dimension;
+    private final ResourceKey<Level> dimension, orbitDimension;
     private final String name;
     private final int circumference, seaLevel, spaceY;
     private final double gravity, air, day;
@@ -40,6 +40,7 @@ public final class Planet {
                    Orbit orbit, double massRatio, double poleLonDeg, double poleLatDeg, boolean locked, double gravity,
                    double air, boolean water, double day) {
         this.dimension = dimension;
+        this.orbitDimension = key("orbit_" + name);
         this.name = name;
         // the map: the real radius; the circumference a multiple of 64 blocks (the seams and poles on chunk edges)
         this.circumference = (int) Math.round(2 * Math.PI * radiusKm * PER_KM / 64) * 64;
@@ -76,8 +77,9 @@ public final class Planet {
     /**
      * Under 1 g a planet's map gives way to space above this height; under weaker gravity proportionally lower
      * ({@link #spaceY}: the Moon ≈ 4 960, Mars ≈ 11 380). The air is gone long before (a few thousand blocks up,
-     * {@link Air}): the climb between is in the planet's own level, over its own ground.
+     * {@link Air}): above ORBIT_Y the same map continues in an empty level.
      */
+    public static final int ORBIT_Y = 3_000;
     public static final int SPACE_Y = 30_000;
 
     /**
@@ -102,13 +104,20 @@ public final class Planet {
     private static final Map<ResourceKey<Level>, Planet> ALL = Map.of(Level.OVERWORLD, OVERWORLD, MOON.dimension, MOON,
             MARS.dimension, MARS);
 
+    private static final Map<ResourceKey<Level>, Planet> ORBITS = Map.of(OVERWORLD.orbitDimension, OVERWORLD,
+            MOON.orbitDimension, MOON, MARS.orbitDimension, MARS);
+
+    public ResourceKey<Level> orbitDimension() { return orbitDimension; }
+
+    public static boolean isOrbit(ResourceKey<Level> dimension) { return ORBITS.containsKey(dimension); }
+
     private static ResourceKey<Level> key(String name) {
         return ResourceKey.create(net.minecraft.core.registries.Registries.DIMENSION,
                 net.minecraft.resources.ResourceLocation.fromNamespaceAndPath(dev.dead4w.deepspace.DeepSpace.MOD_ID, name));
     }
 
     public static @Nullable Planet of(ResourceKey<Level> dimension) {
-        return ALL.get(dimension);
+        return ALL.getOrDefault(dimension, ORBITS.get(dimension));
     }
 
     public static @Nullable Planet named(String name) {

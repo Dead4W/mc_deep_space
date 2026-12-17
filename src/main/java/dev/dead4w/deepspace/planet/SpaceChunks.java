@@ -22,12 +22,16 @@ import net.neoforged.neoforge.event.server.ServerStoppedEvent;
 public final class SpaceChunks {
     private SpaceChunks() {}
 
+    public static boolean emptyTerrain(net.minecraft.world.level.Level level) {
+        return Space.is(level) || Planet.isOrbit(level.dimension());
+    }
+
     /** Chunks of space that were read from disk (they have something, or had). */
     private static final java.util.Map<net.minecraft.resources.ResourceKey<net.minecraft.world.level.Level>, LongSet> ON_DISK = new java.util.HashMap<>();
 
     @SubscribeEvent
     static void loaded(ChunkEvent.Load e) {
-        if (!e.isNewChunk() && e.getLevel() instanceof ServerLevel level && dev.dead4w.deepspace.planet.Space.is(level.dimension()))
+        if (!e.isNewChunk() && e.getLevel() instanceof ServerLevel level && emptyTerrain(level))
             synchronized (ON_DISK) {
                 ON_DISK.computeIfAbsent(level.dimension(), k -> new LongOpenHashSet()).add(e.getChunk().getPos().toLong());
             }
@@ -42,7 +46,7 @@ public final class SpaceChunks {
 
     /** This chunk need not be written: space, nothing in it, never on disk, not part of a sub-level's plot. */
     public static boolean skipSave(ServerLevel level, ChunkAccess chunk) {
-        if (!dev.dead4w.deepspace.planet.Space.is(level.dimension())) return false;
+        if (!emptyTerrain(level)) return false;
         for (LevelChunkSection s : chunk.getSections()) if (!s.hasOnlyAir()) return false;
         if (!chunk.getBlockEntitiesPos().isEmpty()) return false;
         synchronized (ON_DISK) {

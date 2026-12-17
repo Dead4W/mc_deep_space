@@ -67,8 +67,14 @@ public final class Transfer {
         var server = level.getServer();
         Planet planet = Planet.of(level.dimension());
         if (planet != null) {
+            boolean orbit = Planet.isOrbit(level.dimension());
             return p -> {
-                if (p.y() <= planet.spaceY()) return null;
+                if (p.y() <= planet.spaceY()) {
+                    // Same rotating map on both sides. Keep a small dead band for hovering ships.
+                    if (orbit ? p.y() >= Planet.ORBIT_Y - 16 : p.y() < Planet.ORBIT_Y) return null;
+                    ServerLevel there = server.getLevel(orbit ? planet.dimension() : planet.orbitDimension());
+                    return there == null ? null : new Target(there, new Vector3d(p), new Quaterniond());
+                }
                 Quaterniond turn = new Quaterniond().setFromNormalized(planet.frame(p.x(), p.z()));
                 // a margin above the crossing (Planet.ENTRY_UP), so the way down is not taken at once
                 Vector3d g = planet.toSpace(p.x(), Math.max(p.y(), planet.spaceY() * Planet.ENTRY_UP), p.z());
@@ -84,10 +90,11 @@ public final class Transfer {
             Vector3d g = Space.toGlobal(here, p);
             // landing: only on the body whose space this is (any other lies inside a sphere of its own)
             if (frame != null && frame.altitudeY(g) < frame.spaceY()) {
-                ServerLevel there = server.getLevel(frame.dimension());
+                Vector3d m = frame.fromSpace(g);
+                m.y = Math.min(m.y, frame.spaceY() * Planet.ENTRY_DOWN);
+                ServerLevel there = m.y >= Planet.ORBIT_Y ? server.getLevel(frame.orbitDimension()) : null;
+                if (there == null) there = server.getLevel(frame.dimension());
                 if (there != null) {
-                    Vector3d m = frame.fromSpace(g);
-                    m.y = Math.min(m.y, frame.spaceY() * Planet.ENTRY_DOWN); // a margin below the crossing
                     Quaterniond turn = new Quaterniond().setFromNormalized(frame.frame(m.x, m.z)).conjugate();
                     return new Target(there, m, turn, turn.transform(frame.groundVelocity(g)).negate().div(Planet.SIZE),
                             turn.transform(frame.omegaVec().negate()), 1 / Planet.SIZE);

@@ -15,7 +15,7 @@ public final class PlanetGen {
     public static NoiseRouter wrap(NoiseRouter router) {
         ResourceKey<Level> dim = BUILDING.get();
         Planet planet = dim == null ? null : Planet.of(dim);
-        if (planet == null || Boolean.getBoolean("deep_space.flatWorld")) return router; // flag: perf comparison
+        if (planet == null || Planet.isOrbit(dim) || Boolean.getBoolean("deep_space.flatWorld")) return router; // flag: perf comparison
         DeepSpace.LOG.info("Planet generation for {}: circumference {} blocks", dim.location(), planet.circumference());
         return router.mapAll(new SphereNoise(planet));
     }

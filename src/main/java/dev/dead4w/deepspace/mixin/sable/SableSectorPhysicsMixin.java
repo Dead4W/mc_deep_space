@@ -4,6 +4,7 @@ import dev.ryanhcode.sable.physics.config.dimension_physics.DimensionPhysics;
 import dev.ryanhcode.sable.physics.config.dimension_physics.DimensionPhysicsData;
 import dev.dead4w.deepspace.DeepSpace;
 import dev.dead4w.deepspace.planet.Space;
+import dev.dead4w.deepspace.planet.Planet;
 import java.util.Map;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.resources.ResourceKey;
@@ -29,8 +30,12 @@ public abstract class SableSectorPhysicsMixin {
 
     @Inject(method = "of", at = @At("HEAD"), cancellable = true)
     private static void deep_space$sector(Level level, CallbackInfoReturnable<DimensionPhysics> cir) {
-        if (!Space.is(level.dimension())) return;
-        DimensionPhysics p = DIMENSION_PHYSICS_DATA.get(deep_space$SPACE);
+        // Orbit continues the surface pressure curve and gravity, including data pack overrides.
+        var key = level.dimension();
+        if (Space.is(key)) key = deep_space$SPACE;
+        else if (Planet.isOrbit(key)) key = Planet.of(key).dimension();
+        else return;
+        DimensionPhysics p = DIMENSION_PHYSICS_DATA.get(key);
         if (p != null) cir.setReturnValue(p);
     }
 }

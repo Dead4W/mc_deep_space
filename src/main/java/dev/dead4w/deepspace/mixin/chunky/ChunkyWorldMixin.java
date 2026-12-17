@@ -1,6 +1,6 @@
 package dev.dead4w.deepspace.mixin.chunky;
 
-import dev.dead4w.deepspace.planet.Space;
+import dev.dead4w.deepspace.planet.SpaceChunks;
 import net.minecraft.server.level.ServerLevel;
 import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Mixin;
@@ -20,11 +20,11 @@ public abstract class ChunkyWorldMixin {
 
     @Inject(method = "isChunkGenerated", at = @At("HEAD"), cancellable = true)
     private void deep_space$skipCheck(int x, int z, CallbackInfoReturnable<CompletableFuture<Boolean>> cir) {
-        if (Space.is(world)) cir.setReturnValue(CompletableFuture.completedFuture(true));
+        if (SpaceChunks.emptyTerrain(world)) cir.setReturnValue(CompletableFuture.completedFuture(true));
     }
 
     @Inject(method = "getChunkAtAsync", at = @At("HEAD"), cancellable = true)
     private void deep_space$skipLoad(int x, int z, CallbackInfoReturnable<CompletableFuture<Void>> cir) {
-        if (Space.is(world)) cir.setReturnValue(CompletableFuture.completedFuture(null));
+        if (SpaceChunks.emptyTerrain(world)) cir.setReturnValue(CompletableFuture.completedFuture(null));
     }
 }
