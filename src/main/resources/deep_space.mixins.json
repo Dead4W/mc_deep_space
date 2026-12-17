@@ -32,6 +32,7 @@
     "ChunkUnloadSpinMixin",
     "FastFlyingMixin",
     "sable.SableMoveBlocksMixin",
+    "sable.SableCollisionBoundsMixin",
     "sable.SablePilotLoadingMixin",
     "sable.SablePilotTrackingMixin",
     "sable.SableSectorPhysicsMixin",
