@@ -1,5 +1,6 @@
 package dev.dead4w.deepspace.sable;
 
+import dev.ryanhcode.sable.Sable;
 import dev.ryanhcode.sable.api.SubLevelAssemblyHelper;
 import dev.ryanhcode.sable.api.physics.handle.RigidBodyHandle;
 import dev.ryanhcode.sable.api.sublevel.SubLevelContainer;
@@ -8,7 +9,13 @@ import dev.ryanhcode.sable.sublevel.ServerSubLevel;
 import dev.dead4w.deepspace.DeepSpace;
 import dev.dead4w.deepspace.planet.Transfer;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.registries.Registries;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.tags.TagKey;
+import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.level.portal.DimensionTransition;
+import net.minecraft.world.phys.Vec3;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.block.Rotation;
@@ -26,6 +33,9 @@ import java.util.Set;
  * assembly does; then pose, velocity and whoever was aboard follow.
  */
 public final class SableTransfer {
+    private static final TagKey<EntityType<?>> RETAIN = TagKey.create(Registries.ENTITY_TYPE,
+            ResourceLocation.fromNamespaceAndPath("sable", "retain_in_sub_level"));
+
     private SableTransfer() {}
 
     /** Checks every ship of {@code level} against the rule; moves those it sends elsewhere. */
@@ -57,7 +67,16 @@ public final class SableTransfer {
         // who is aboard: everything in the ship's box (found before the blocks leave)
         var b = src.boundingBox();
         List<Entity> riders = from.getEntities((Entity) null,
-                new AABB(b.minX(), b.minY(), b.minZ(), b.maxX(), b.maxY(), b.maxZ()).inflate(3), e -> !e.isPassenger());
+                new AABB(b.minX(), b.minY(), b.minZ(), b.maxX(), b.maxY(), b.maxZ()).inflate(3),
+                e -> !e.isPassenger() && Sable.HELPER.getContaining(from, e.blockPosition()) == null);
+
+        // Retained seats live in plot coordinates even when their passengers are in world space.
+        // A world AABB can miss them or Sable can include them through a projected query.
+        List<Entity> seats = new java.util.ArrayList<>();
+        for (Entity e : from.getAllEntities()) {
+            if (e.isVehicle() && !e.isPassenger() && e.getType().is(RETAIN)
+                    && Sable.HELPER.getContaining(from, e.blockPosition()) == src) seats.add(e);
+        }
 
         Pose3d pose = new Pose3d();
         pose.position().set(t.pos());
@@ -71,6 +90,11 @@ public final class SableTransfer {
         Set<ChunkPos> chunks = new HashSet<>();
         for (BlockPos p : blocks) chunks.add(new ChunkPos(transform.apply(p)));
         for (ChunkPos cp : chunks) if (plot.getChunkHolder(plot.toLocal(cp)) == null) plot.newEmptyChunk(cp);
+        // Removing the cockpit can eject the pilot. Keep the original mount links.
+        var mounts = seats.stream().map(seat -> new Mount(seat, List.copyOf(seat.getPassengers()),
+                seat.position().add(dstAnchor.getX() - srcAnchor.getX(), dstAnchor.getY() - srcAnchor.getY(),
+                        dstAnchor.getZ() - srcAnchor.getZ()))).toList();
+        for (Entity seat : seats) seat.ejectPassengers();
         SubLevelAssemblyHelper.moveBlocks(from, transform, blocks);
 
         var pipeline = dstContainer.physicsSystem().getPipeline();
@@ -81,6 +105,7 @@ public final class SableTransfer {
         if (dh != null && dh.isValid()) dh.addLinearAndAngularVelocity(v, w);
         dst.updateLastPose();
 
+        for (Mount mount : mounts) mount.transfer(dst, t);
         for (Entity e : riders) {
             Vector3d off = turn.transform(new Vector3d(e.getX(), e.getY(), e.getZ()).sub(srcPos));
             Transfer.teleport(e, to, new Vector3d(t.pos()).add(off), turn, t.push(), t.scale());
@@ -88,6 +113,22 @@ public final class SableTransfer {
         DeepSpace.LOG.info("Ship of {} blocks moved {} {} -> {} {}", blocks.size(), from.dimension().location(),
                 fmt(srcPos), to.dimension().location(), fmt(t.pos()));
         return true;
+    }
+
+    private record Mount(Entity seat, List<Entity> passengers, Vec3 plotPos) {
+        void transfer(ServerSubLevel dst, Transfer.Target t) {
+            Entity moved = seat.changeDimension(new DimensionTransition(t.level(), plotPos, Vec3.ZERO,
+                    seat.getYRot(), seat.getXRot(), DimensionTransition.DO_NOTHING));
+            Vector3d world = dst.logicalPose().transformPosition(new Vector3d(plotPos.x, plotPos.y, plotPos.z));
+            for (Entity passenger : passengers) {
+                // The ship already carries the frame velocity. The seated rider has no independent motion.
+                Transfer.teleport(passenger, t.level(), world, t.turn(), new Vector3d(), 0);
+                Entity rider = t.level().getEntity(passenger.getUUID());
+                if (moved == null || rider == null || !rider.startRiding(moved, true)) {
+                    DeepSpace.LOG.warn("Could not remount {} on {} after ship transfer", passenger.getUUID(), seat.getType());
+                }
+            }
+        }
     }
 
     private static String fmt(Vector3d p) {
