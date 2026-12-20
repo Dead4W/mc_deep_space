@@ -5,6 +5,10 @@ import com.mojang.serialization.MapCodec;
 import dev.dead4w.deepspace.network.PlanetRequestPayload;
 import dev.dead4w.deepspace.network.PlanetTilePayload;
 import dev.dead4w.deepspace.network.PoleTurnPayload;
+import dev.dead4w.deepspace.network.ShipExitPayload;
+import dev.dead4w.deepspace.network.ShipVelocityPayload;
+import dev.dead4w.deepspace.network.ShipResyncPayload;
+import dev.dead4w.deepspace.sable.ShipProximity;
 import dev.dead4w.deepspace.planet.LatitudeBiomeSource;
 import dev.dead4w.deepspace.planet.MarsTerrain;
 import dev.dead4w.deepspace.planet.MoonTerrain;
@@ -61,6 +65,13 @@ public final class DeepSpace {
                 .playToClient(PlanetTilePayload.TYPE, PlanetTilePayload.CODEC, (p, ctx) -> {
                     if (FMLEnvironment.dist.isClient()) dev.dead4w.deepspace.client.PlanetView.receive(p);
                 })
+                .playToServer(ShipResyncPayload.TYPE, ShipResyncPayload.CODEC, (p, ctx) -> {
+                    if (ctx.player() instanceof ServerPlayer sp) ShipProximity.resync(sp, p.ship());
+                })
+                .playToClient(ShipVelocityPayload.TYPE, ShipVelocityPayload.CODEC,
+                        (p, ctx) -> dev.dead4w.deepspace.client.ShipFrame.velocity(ctx.player(), p))
+                .playToClient(ShipExitPayload.TYPE, ShipExitPayload.CODEC,
+                        (p, ctx) -> dev.dead4w.deepspace.client.ShipFrame.exit(ctx.player(), p))
                 .playToClient(PoleTurnPayload.TYPE, PoleTurnPayload.CODEC,
                         (p, ctx) -> ctx.player().setDeltaMovement(ctx.player().getDeltaMovement().multiply(-1, 1, -1)))
                 .playToClient(dev.dead4w.deepspace.network.PlayerMotionPayload.TYPE, dev.dead4w.deepspace.network.PlayerMotionPayload.CODEC,

@@ -208,6 +208,7 @@ public final class Transfer {
         List<Entity> moving = new ArrayList<>();
         for (Entity en : all ? level.getAllEntities() : List.copyOf(level.players())) {
             if (en.isPassenger() || en.isRemoved()) continue;
+            if (SABLE && dev.dead4w.deepspace.sable.SableTransfer.aboard(en)) continue;
             if (en.getY() > 30_000_000 || Math.abs(en.getX()) > 10_000_000) continue; // Sable's ship plots
             Target t = rule.target(new Vector3d(en.getX(), en.getY(), en.getZ()));
             if (t != null) moving.add(en);

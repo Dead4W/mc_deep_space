@@ -12,6 +12,9 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
+import dev.dead4w.deepspace.network.ShipExitPayload;
+import dev.ryanhcode.sable.mixinterface.entity.entity_sublevel_collision.EntityMovementExtension;
 import net.minecraft.tags.TagKey;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.level.portal.DimensionTransition;
@@ -37,6 +40,31 @@ public final class SableTransfer {
             ResourceLocation.fromNamespaceAndPath("sable", "retain_in_sub_level"));
 
     private SableTransfer() {}
+
+    // The deck can cross a boundary before the centre of mass. Only the ship initiates the crossing.
+    public static boolean aboard(Entity entity) {
+        if (!(entity instanceof ServerPlayer) || entity.isSpectator()) return false;
+        var ship = Sable.HELPER.getTrackingSubLevel(entity);
+        return ship != null && !ship.isRemoved() && ship.getLevel() == entity.level();
+    }
+
+    private static Entity transferringSeat;
+
+    public static boolean transferring(Entity seat) {
+        return seat == transferringSeat;
+    }
+
+    // A discarded seat may never get a tracker update. Sync the exit immediately, then
+    // skip only the matching tracker teleport, which would clear all three velocity axes.
+    private static final java.util.Map<Entity, Integer> SYNCED_EXITS = new java.util.WeakHashMap<>();
+
+    public static void markExit(Entity player, Entity seat) {
+        SYNCED_EXITS.put(player, seat.getId());
+    }
+
+    public static boolean consumeExit(Entity player, Entity seat) {
+        return SYNCED_EXITS.remove(player, seat.getId());
+    }
 
     /** Checks every ship of {@code level} against the rule; moves those it sends elsewhere. */
     public static void tick(ServerLevel level, Transfer.Rule rule) {
@@ -74,6 +102,16 @@ public final class SableTransfer {
                 new AABB(b.minX(), b.minY(), b.minZ(), b.maxX(), b.maxY(), b.maxZ()).inflate(3),
                 e -> !e.isPassenger() && Sable.HELPER.getContaining(from, e.blockPosition()) == null);
 
+        // Tracked players can lag behind the world box at high speeds. Snapshot their
+        // plot coordinates before moving blocks changes the source centre of mass.
+        var crew = new java.util.HashMap<ServerPlayer, Vec3>();
+        for (ServerPlayer player : from.players()) {
+            if (!player.isPassenger() && !player.isSpectator() && Sable.HELPER.getTrackingSubLevel(player) == src) {
+                crew.put(player, src.logicalPose().transformPositionInverse(player.position()));
+            }
+        }
+        riders.removeIf(e -> crew.containsKey(e) || aboard(e));
+
         // Retained seats live in plot coordinates even when their passengers are in world space.
         // A world AABB can miss them or Sable can include them through a projected query.
         List<Entity> seats = new java.util.ArrayList<>();
@@ -98,7 +136,14 @@ public final class SableTransfer {
         var mounts = seats.stream().map(seat -> new Mount(seat, List.copyOf(seat.getPassengers()),
                 seat.position().add(dstAnchor.getX() - srcAnchor.getX(), dstAnchor.getY() - srcAnchor.getY(),
                         dstAnchor.getZ() - srcAnchor.getZ()))).toList();
-        for (Entity seat : seats) seat.ejectPassengers();
+        for (Entity seat : seats) {
+            transferringSeat = seat;
+            try {
+                seat.ejectPassengers();
+            } finally {
+                transferringSeat = null;
+            }
+        }
         SubLevelAssemblyHelper.moveBlocks(from, transform, blocks);
 
         var pipeline = dstContainer.physicsSystem().getPipeline();
@@ -120,6 +165,15 @@ public final class SableTransfer {
         dst.updateLastPose();
 
         for (Mount mount : mounts) mount.transfer(dst, t);
+        crew.forEach((player, local) -> {
+            Vec3 point = local.add(dstAnchor.getX() - srcAnchor.getX(), dstAnchor.getY() - srcAnchor.getY(),
+                    dstAnchor.getZ() - srcAnchor.getZ());
+            Vec3 world = dst.logicalPose().transformPosition(point);
+            Transfer.teleport(player, to, new Vector3d(world.x, world.y, world.z), turn, new Vector3d(), 0);
+            if (player.level() != to) return;
+            ((EntityMovementExtension) player).sable$setTrackingSubLevel(dst);
+            player.connection.send(new ShipExitPayload(dst.getUniqueId(), point, ShipExit.velocity(dst, world)));
+        });
         for (Entity e : riders) {
             Vector3d off = turn.transform(new Vector3d(e.getX(), e.getY(), e.getZ()).sub(srcPos));
             Transfer.teleport(e, to, new Vector3d(t.pos()).add(off), turn);

@@ -40,7 +40,8 @@ public final class PlanetWrap {
         if (SABLE) dev.dead4w.deepspace.sable.SableWrap.tick(level, p);
         for (ServerPlayer pl : List.copyOf(level.players())) {
             if (t % 10 == 0 && pl.getChunkTrackingView() instanceof SeamView view) preload(level, view);
-            if (pl.isPassenger()) continue;
+            if (pl.isPassenger() || (SABLE && (dev.dead4w.deepspace.sable.SableTransfer.aboard(pl)
+                    || dev.dead4w.deepspace.sable.SableWrap.crossing(pl)))) continue;
             carry(pl, p);
         }
         if (t % 10 == 0) {
@@ -64,7 +65,8 @@ public final class PlanetWrap {
         if (!(en.level() instanceof ServerLevel level)) return;
         // teleportTo takes an absolute destination. The connection computes the packet
         // deltas itself; relative flags preserve client motion and camera interpolation.
-        var flags = en instanceof ServerPlayer ? EnumSet.allOf(RelativeMovement.class)
+        var flags = en instanceof ServerPlayer && !(SABLE && dev.dead4w.deepspace.sable.SableTransfer.aboard(en))
+                ? EnumSet.allOf(RelativeMovement.class)
                 : EnumSet.noneOf(RelativeMovement.class);
         var before = en.position();
         var velocity = en.getDeltaMovement();

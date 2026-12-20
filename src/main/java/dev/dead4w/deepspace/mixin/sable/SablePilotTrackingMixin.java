@@ -2,6 +2,7 @@ package dev.dead4w.deepspace.mixin.sable;
 
 import com.llamalad7.mixinextras.injector.ModifyExpressionValue;
 import com.llamalad7.mixinextras.injector.ModifyReturnValue;
+import dev.dead4w.deepspace.sable.ShipProximity;
 import dev.ryanhcode.sable.Sable;
 import dev.ryanhcode.sable.sublevel.system.SubLevelTrackingSystem;
 import net.minecraft.server.level.ServerLevel;
@@ -26,11 +27,13 @@ public abstract class SablePilotTrackingMixin {
         return player != null && player.serverLevel() == level ? player : null;
     }
 
-    // shouldLoad receives the live pose position. Only bypass the range check for the ridden ship.
+    // shouldLoad receives the live pose position. Allow delayed player updates after departure.
     @ModifyReturnValue(method = "shouldLoad", at = @At("RETURN"))
     private boolean deep_space$trackMount(boolean inRange, Player player, Vector3dc position) {
-        if (inRange || !player.isPassenger()) return inRange;
-        var ship = Sable.HELPER.getContaining(player.level(), player.getRootVehicle().blockPosition());
+        if (inRange || (player instanceof ServerPlayer serverPlayer && ShipProximity.nearby(serverPlayer, position))) return true;
+        var ship = player.isPassenger()
+                ? Sable.HELPER.getContaining(player.level(), player.getRootVehicle().blockPosition())
+                : Sable.HELPER.getTrackingSubLevel(player);
         return ship != null && ship.logicalPose().position() == position;
     }
 }

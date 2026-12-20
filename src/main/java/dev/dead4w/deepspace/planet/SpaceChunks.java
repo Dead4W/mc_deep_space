@@ -2,9 +2,11 @@ package dev.dead4w.deepspace.planet;
 
 import dev.dead4w.deepspace.DeepSpace;
 import dev.dead4w.deepspace.sable.SableAsteroids;
+import dev.ryanhcode.sable.api.sublevel.SubLevelContainer;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import it.unimi.dsi.fastutil.longs.LongSet;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.level.Level;
 import net.minecraft.world.level.chunk.ChunkAccess;
 import net.minecraft.world.level.chunk.LevelChunkSection;
 import net.neoforged.bus.api.SubscribeEvent;
@@ -22,8 +24,22 @@ import net.neoforged.neoforge.event.server.ServerStoppedEvent;
 public final class SpaceChunks {
     private SpaceChunks() {}
 
-    public static boolean emptyTerrain(net.minecraft.world.level.Level level) {
+    public static boolean emptyTerrain(Level level) {
         return Space.is(level) || Planet.isOrbit(level.dimension());
+    }
+
+    /** Sable handles moving hulls separately. Only its storage plots need vanilla block collision scans. */
+    public static boolean outsidePlotsInSpace(Level level, int x0, int z0, int x1, int z1) {
+        if (!emptyTerrain(level)) return false;
+        var plots = SubLevelContainer.getContainer(level);
+        if (plots == null) return false;
+
+        // Sable's origin and side length are in plots. Convert both ends from blocks via chunks.
+        int shift = 4 + plots.getLogPlotSize();
+        var origin = plots.getOrigin();
+        int side = 1 << plots.getLogSideLength();
+        return (x1 >> shift) < origin.x || (x0 >> shift) >= origin.x + side
+                || (z1 >> shift) < origin.y || (z0 >> shift) >= origin.y + side;
     }
 
     /** Chunks of space that were read from disk (they have something, or had). */
