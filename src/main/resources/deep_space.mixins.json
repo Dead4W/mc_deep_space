@@ -42,7 +42,8 @@
     "sable.SableSpaceGravityMixin",
     "sable.SablePrecisePoseMixin",
     "sable.SableTrackingInvoker",
-    "sable.SableSeatTrackingMixin"
+    "sable.SableSeatTrackingMixin",
+    "sable.SableReachMixin"
   ],
   "injectors": {
     "defaultRequire": 1
