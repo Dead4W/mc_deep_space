@@ -2,6 +2,10 @@ package dev.dead4w.deepspace.client.map;
 
 import dev.dead4w.deepspace.DeepSpace;
 import dev.dead4w.deepspace.api.DeepSpaceHooks;
+import dev.dead4w.deepspace.client.ShipFrame;
+import dev.ryanhcode.sable.Sable;
+import dev.ryanhcode.sable.api.sublevel.ClientSubLevelContainer;
+import dev.ryanhcode.sable.api.sublevel.SubLevelContainer;
 import dev.dead4w.deepspace.planet.Planet;
 import dev.dead4w.deepspace.planet.Space;
 import dev.dead4w.deepspace.planet.Trajectory;
@@ -31,7 +35,9 @@ public final class PlayerPath {
 
     private static final int N = 10;
     private static final Vector3d[] RING = new Vector3d[N];
+    private static final double[] TIME = new double[N];
     private static int count, head;
+    private static double clock, lastPointer = Double.NaN;
     private static @Nullable ResourceKey<Level> dim;
     private static boolean frameKnown;
     private static @Nullable Planet frame;
@@ -51,9 +57,24 @@ public final class PlayerPath {
         frame = f;
         frameKnown = true;
         dim = d;
+        clock += step(p);
         RING[head] = rel(d, p.getX(), p.getY(), p.getZ());
+        TIME[head] = clock;
         head = (head + 1) % N;
         count = Math.min(N, count + 1);
+    }
+
+    // A ship, and a player flying off one, advance by Sable's interpolation clock, which
+    // runs a few percent fast or slow while it catches up with the server. Per client tick
+    // the speed would swing by as much; measured on that clock it is the body's own.
+    private static double step(LocalPlayer p) {
+        double pointer = Double.NaN;
+        if (SubLevelContainer.getContainer(p.level()) instanceof ClientSubLevelContainer c && !c.getInterpolation().isStopped())
+            pointer = c.getInterpolation().getTickPointer();
+        double step = pointer - lastPointer;
+        lastPointer = pointer;
+        boolean sable = p.isPassenger() || Sable.HELPER.getTrackingSubLevel(p) != null || ShipFrame.drift(p).lengthSqr() > 0;
+        return sable && step >= 0 && step <= 6 ? step : 1;
     }
 
     /** Position from the frame's body of a position in sector {@code d}. */
@@ -73,8 +94,11 @@ public final class PlayerPath {
     /** Velocity in the frame, blocks/tick. */
     public static Vector3d velocity() {
         if (count < 2) return new Vector3d();
-        Vector3d newest = RING[(head - 1 + N) % N], oldest = RING[(head - count + N) % N];
-        return new Vector3d(newest).sub(oldest).div(count - 1);
+        int last = (head - 1 + N) % N, first = (head - count + N) % N;
+        double span = TIME[last] - TIME[first];
+        // The clock may hold while server updates are late; the ships hold with it.
+        if (span < 0.5) span = count - 1;
+        return new Vector3d(RING[last]).sub(RING[first]).div(span);
     }
 
     /** Global position of the player now (on a planet: where its map point is in space). */

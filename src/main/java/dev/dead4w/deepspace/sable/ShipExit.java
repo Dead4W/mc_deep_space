@@ -20,6 +20,8 @@ public final class ShipExit {
         Vec3 vanilla = pose.transformPositionInverse(player.position());
         if (vanilla.distanceToSqr(origin) < 16 && clear(player, ship, vanilla, space)) return vanilla;
 
+        Vec3 reachable = reachable(player, ship, seat.blockPosition(), space);
+        if (reachable != null) return reachable;
         // Search around the seat without requiring a floor in zero gravity.
         for (BlockPos pos : BlockPos.withinManhattan(seat.blockPosition(), 6, 6, 6)) {
             Vec3 feet = Vec3.atBottomCenterOf(pos);
@@ -27,6 +29,41 @@ public final class ShipExit {
             if (clear(player, ship, feet, space)) return feet;
         }
         return null;
+    }
+
+    // Walk out from the seat through open blocks only. The nearest clear block by straight-line
+    // distance can lie under the deck, sealed off from the cockpit. Prefer standing on a floor.
+    private static Vec3 reachable(ServerPlayer player, ServerSubLevel ship, BlockPos start, boolean space) {
+        var level = player.level();
+        var queue = new java.util.ArrayDeque<BlockPos>();
+        var seen = new java.util.HashSet<BlockPos>();
+        Vec3 floating = null;
+        int floatingDepth = 0;
+        queue.add(start);
+        seen.add(start);
+        while (!queue.isEmpty() && seen.size() < 4096) {
+            BlockPos pos = queue.poll();
+            int depth = start.distManhattan(pos);
+            if (floating != null && depth > floatingDepth + 2) break;
+            if (!pos.equals(start)) {
+                Vec3 feet = Vec3.atBottomCenterOf(pos);
+                if (space) feet = feet.add(0, 0.1, 0);
+                if (clear(player, ship, feet, space)) {
+                    BlockPos below = pos.below();
+                    if (!level.getBlockState(below).getCollisionShape(level, below).isEmpty()) return feet;
+                    if (floating == null) {
+                        floating = feet;
+                        floatingDepth = depth;
+                    }
+                }
+            }
+            for (var dir : net.minecraft.core.Direction.values()) {
+                BlockPos next = pos.relative(dir);
+                if (start.distManhattan(next) > 6 || !seen.add(next)) continue;
+                if (level.getBlockState(next).getCollisionShape(level, next).isEmpty()) queue.add(next);
+            }
+        }
+        return floating;
     }
 
     private static boolean clear(ServerPlayer player, ServerSubLevel ship, Vec3 point, boolean space) {

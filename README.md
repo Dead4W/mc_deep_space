@@ -59,6 +59,9 @@ DH bends its terrain by the Earth's curvature divided by a ratio. Deep Space set
 - `/deepspace planet eclipse solar zenith`: the same, at the greatest moment of the total solar eclipse of the next ten years with the sun highest.
 - `/deepspace planet asteroids [make]`: asteroids near you; `make` builds the nearest one now.
 - `/deepspace lod <radius>`: LOD accuracy and speed.
+- `/deepspace ships`: ships around you in space, in your sector and the next ones, and how you get each: from Sable, or drawn from across a sector edge.
+- `/deepspace ships make <size>`: a test ship (a cube) where you stand.
+- `/deepspace ships test`: self-test of the ship range (`space_ship_range` in `deep_space-common.toml`, 100 000 by default). No player is needed. `./gradlew runServer -PselfTest=ships` runs the test on a dedicated server and then stops.
 
 ## For other mods
 

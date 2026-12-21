@@ -164,6 +164,7 @@ public final class SableTransfer {
         }
         dst.updateLastPose();
 
+        ShipProximity.moved(src, dst, dstAnchor.subtract(srcAnchor));
         for (Mount mount : mounts) mount.transfer(dst, t);
         crew.forEach((player, local) -> {
             Vec3 point = local.add(dstAnchor.getX() - srcAnchor.getX(), dstAnchor.getY() - srcAnchor.getY(),

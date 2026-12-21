@@ -5,6 +5,8 @@ import dev.dead4w.deepspace.network.ShipExitPayload;
 import dev.dead4w.deepspace.planet.Space;
 import dev.dead4w.deepspace.planet.SpaceGravity;
 import dev.dead4w.deepspace.network.ShipVelocityPayload;
+import dev.dead4w.deepspace.network.PlayerMotionPayload;
+import dev.dead4w.deepspace.network.ShipRenamedPayload;
 import dev.dead4w.deepspace.network.ShipResyncPayload;
 import net.neoforged.neoforge.network.PacketDistributor;
 import org.joml.Vector3d;
@@ -102,6 +104,35 @@ public final class ShipFrame {
         missing = null;
         pilot = null;
         drift = Vec3.ZERO;
+        departed = null;
+    }
+
+    private static java.util.UUID departed;
+    private static Vec3 departedVelocity;
+    private static int departedTick;
+    private static Vec3 departedAcceleration = Vec3.ZERO;
+    private static Vec3 baseVelocity;
+    private static int baseTick;
+
+    /** Updates may pause this long (a lag spike) before dampeners give the departed ship up. */
+    private static final int REFERENCE_TICKS = 100;
+
+    /**
+     * Velocity (blocks/tick) of the ship the player last flew off, at the player's position, while the server
+     * still sends it: suit dampeners brake relative to it, as SE's do to the grid one leaves. Through a pause in
+     * updates it goes on with the ship's last acceleration. Null once the server stopped sending it.
+     */
+    public static Vec3 reference(Player player) {
+        if (departed == null || departedVelocity == null || player != pilot || player.isPassenger()
+                || !Space.is(player.level())) return null;
+        int age = player.tickCount - departedTick;
+        if (age > REFERENCE_TICKS) return null;
+        return age <= 1 ? departedVelocity : departedVelocity.add(departedAcceleration.scale(age - 1));
+    }
+
+    /** The departed ship's acceleration (blocks/tick²) while {@link #reference} is known, else zero. */
+    public static Vec3 referenceAcceleration(Player player) {
+        return reference(player) == null ? Vec3.ZERO : departedAcceleration;
     }
 
     public static boolean ignoreDescent(Player player, boolean down) {
@@ -114,6 +145,101 @@ public final class ShipFrame {
         active = null;
         pending = null;
         clearDrift();
+    }
+
+    private static net.minecraft.resources.ResourceKey<net.minecraft.world.level.Level> crossedFrom;
+    private static Vec3 crossedPosition, crossedVelocity;
+
+    /**
+     * A move into another level makes a new local player. From one space level to the next the flight goes on: the
+     * player stays the pilot and keeps the ship they flew off (its timers moved onto the new player's clock).
+     */
+    @SubscribeEvent
+    static void cloned(ClientPlayerNetworkEvent.Clone event) {
+        var old = event.getOldPlayer();
+        var next = event.getNewPlayer();
+        crossedFrom = old.level().dimension();
+        crossedPosition = old.position();
+        crossedVelocity = old.getDeltaMovement();
+        if (pilot == old && Space.is(old.level()) && Space.is(next.level())) {
+            int shift = next.tickCount - old.tickCount;
+            pilot = next;
+            dismounted += shift;
+            departedTick += shift;
+            baseTick += shift;
+            crossedTick = clientTicks;
+        }
+    }
+
+    /** {@link PlayerMotionPayload}: the velocity after a move into another level, or the player's own kept. */
+    public static void motion(Player player, PlayerMotionPayload payload) {
+        var from = crossedFrom;
+        crossedFrom = null;
+        if (payload.own() && from != null && Space.is(from) && Space.is(player.level())) {
+            var local = Space.toLocal(player.level().dimension(),
+                    Space.toGlobal(from, crossedPosition.x, crossedPosition.y, crossedPosition.z));
+            player.setPos(local.x, local.y, local.z);
+            player.setDeltaMovement(crossedVelocity);
+            return;
+        }
+        player.setDeltaMovement(payload.x(), payload.y(), payload.z());
+    }
+
+    /** {@link ShipRenamedPayload}: the ship flown off crossed into another level. */
+    public static void renamed(ShipRenamedPayload payload) {
+        if (!payload.from().equals(departed)) return;
+        departed = payload.to();
+        if (relation != null) relation = relation.add(Vec3.atLowerCornerOf(payload.shift()));
+    }
+
+    // Where the player was against the ship flown off (its plot coordinates), how fast they moved against it
+    // (world axes), and when (client ticks).
+    private static Vec3 relation, relativeVelocity;
+    private static int relationTick;
+    private static int clientTicks;
+    // Only the move into the next level (and the stalls around it) jumps the player against the ship.
+    private static final int HOLD_TICKS = 60;
+    private static int crossedTick = Integer.MIN_VALUE / 2;
+
+    /**
+     * Keep the player where they were against the departed ship across a discontinuity. A server catching up after a
+     * stall shows the ship many ticks further at once; a client loading a level skips ticks of its own flight; a
+     * sector crossing does both. Matching velocities does not undo either. Within a tick the player's own steering
+     * moves them only a fraction of a block against the hull, so a larger jump is not theirs: it is taken back.
+     */
+    @SubscribeEvent
+    static void holdThroughJumps(net.neoforged.neoforge.client.event.ClientTickEvent.Post event) {
+        clientTicks++;
+        var player = net.minecraft.client.Minecraft.getInstance().player;
+        if (player == null || player != pilot || departed == null || active != null || player.isPassenger()
+                || player.isSpectator() || !Space.is(player.level())) {
+            relation = null;
+            return;
+        }
+        var container = SubLevelContainer.getContainer(player.level());
+        Vec3 reference = reference(player);
+        if (container == null || reference == null
+                || !(container.getSubLevel(departed) instanceof ClientSubLevel ship) || ship.isRemoved()
+                || container instanceof dev.ryanhcode.sable.api.sublevel.ClientSubLevelContainer c && c.getInterpolation().isStopped()) {
+            // The ship is in another level for a moment, or its updates paused: keep the last relation.
+            return;
+        }
+        var pose = ship.logicalPose();
+        if (relation != null && relativeVelocity != null) {
+            int ticks = Math.max(1, clientTicks - relationTick);
+            Vec3 expected = pose.transformPosition(relation).add(relativeVelocity.scale(ticks));
+            double off = expected.distanceTo(player.position());
+            // A bump into the hull changes the relative motion by at most its speed.
+            if (clientTicks - crossedTick <= HOLD_TICKS && off > 4 + 2 * relativeVelocity.length() * ticks) {
+                DeepSpace.LOG.info("Holding place against ship {} through a jump of {} blocks ({} ticks)",
+                        departed, String.format(java.util.Locale.ROOT, "%.1f", off), ticks);
+                player.setPos(expected);
+                player.setDeltaMovement(reference.add(relativeVelocity));
+            }
+        }
+        relation = pose.transformPositionInverse(player.position());
+        relativeVelocity = player.getDeltaMovement().subtract(reference);
+        relationTick = clientTicks;
     }
 
     private final SubLevel ship;
@@ -129,6 +255,19 @@ public final class ShipFrame {
         if (player == pilot && active != null && active.ship.getUniqueId().equals(sample.ship())) {
             active.velocity = sample.velocity();
             active.velocityTick = player.tickCount;
+        }
+        if (player == pilot && sample.ship().equals(departed)) {
+            departedVelocity = sample.velocity();
+            departedTick = player.tickCount;
+            // Physics skips a step now and then, so measure the ship's acceleration over a second.
+            if (baseVelocity == null || departedTick < baseTick) {
+                baseVelocity = departedVelocity;
+                baseTick = departedTick;
+            } else if (departedTick - baseTick >= 20) {
+                departedAcceleration = departedVelocity.subtract(baseVelocity).scale(1.0 / (departedTick - baseTick));
+                baseVelocity = departedVelocity;
+                baseTick = departedTick;
+            }
         }
     }
     private boolean moving;
@@ -192,6 +331,7 @@ public final class ShipFrame {
                 drift = drift.add(a.x, a.y, a.z);
                 player.setDeltaMovement(player.getDeltaMovement().add(a.x, a.y, a.z));
             }
+            if (rejoin(player)) return beforeTravel(player, flying);
             return null;
         }
         if (player != pilot || player.isPassenger() || player.isRemoved() || player.isSpectator() || frame.ship.isRemoved()
@@ -278,17 +418,79 @@ public final class ShipFrame {
     }
 
     private boolean nearHull(Vec3 local) {
+        return nearHull(ship, local, HULL_MARGIN);
+    }
+
+    private static boolean nearHull(SubLevel ship, Vec3 local, double margin) {
         var box = ship.getPlot().getBoundingBox();
-        return box != null && local.x >= box.minX() - HULL_MARGIN && local.x <= box.maxX() + 1 + HULL_MARGIN
-                && local.y >= box.minY() - HULL_MARGIN && local.y <= box.maxY() + 1 + HULL_MARGIN
-                && local.z >= box.minZ() - HULL_MARGIN && local.z <= box.maxZ() + 1 + HULL_MARGIN;
+        return box != null && local.x >= box.minX() - margin && local.x <= box.maxX() + 1 + margin
+                && local.y >= box.minY() - margin && local.y <= box.maxY() + 1 + margin
+                && local.z >= box.minZ() - margin && local.z <= box.maxZ() + 1 + margin;
+    }
+
+    /** Closer than this to a hull, a player flying in space flies relative to it (leaving takes {@link #HULL_MARGIN}). */
+    private static final double JOIN_MARGIN = 1;
+
+    /**
+     * A player flying free in space who reaches a ship's hull flies relative to it again, as after leaving its
+     * seat. Otherwise Sable resolves the contact as if the hull stood still, and at the speeds of space the player
+     * is stopped dead against it while the ship flies on.
+     */
+    private static boolean rejoin(Player player) {
+        if (pilot != null && player != pilot || player.isPassenger() || player.isSpectator() || !Space.is(player.level()))
+            return false;
+        var container = SubLevelContainer.getContainer(player.level());
+        if (container == null) return false;
+        for (SubLevel ship : container.getAllSubLevels()) {
+            if (!(ship instanceof ClientSubLevel client) || ship.isRemoved()) continue;
+            // The hull has already moved this tick; the player not yet.
+            Vec3 local = ship.lastPose().transformPositionInverse(player.position());
+            if (!nearHull(ship, local, JOIN_MARGIN)) continue;
+            Vec3 velocity = ship.getUniqueId().equals(departed) ? reference(player) : null;
+            if (velocity == null) velocity = snapshotVelocity(client, local);
+            if (velocity == null) continue;
+            pilot = player;
+            var frame = new ShipFrame(ship, local);
+            frame.velocity = velocity;
+            frame.velocityTick = player.tickCount;
+            // In the frame the player's own velocity is relative to the hull.
+            player.setDeltaMovement(player.getDeltaMovement().subtract(velocity));
+            drift = Vec3.ZERO;
+            frame.track(player);
+            active = frame;
+            relation = null;
+            DeepSpace.LOG.info("Rejoining ship {} at local position {}, relative motion {}",
+                    ship.getUniqueId(), local, player.getDeltaMovement());
+            return true;
+        }
+        return false;
+    }
+
+    /** A hull point's velocity (blocks/tick) over the ship's last two snapshots, or null without them. */
+    private static Vec3 snapshotVelocity(ClientSubLevel ship, Vec3 local) {
+        var snapshots = ship.getInterpolator().buffer;
+        synchronized (snapshots) {
+            if (snapshots.size() < 2) return null;
+            var end = snapshots.getLast();
+            var start = snapshots.get(snapshots.size() - 2);
+            int ticks = end.gameTick() - start.gameTick();
+            if (ticks <= 0) return null;
+            return end.pose().transformPosition(local).subtract(start.pose().transformPosition(local)).scale(1.0 / ticks);
+        }
     }
 
     private void detach(Player player, Vec3 inherited) {
         active = null;
         ((EntityMovementExtension) player).sable$setTrackingSubLevel(null);
         ((LivingEntityMovementExtension) player).sable$getInheritedVelocity().zero();
-        if (Space.is(player.level())) drift = inherited;
+        if (Space.is(player.level())) {
+            drift = inherited;
+            departed = ship.getUniqueId();
+            departedVelocity = inherited;
+            departedTick = player.tickCount;
+            departedAcceleration = Vec3.ZERO;
+            baseVelocity = null;
+        }
         player.setDeltaMovement(player.getDeltaMovement().add(inherited));
         DeepSpace.LOG.info("Detached from {} with velocity {} blocks/tick, player motion {}",
                 ship.getUniqueId(), inherited, player.getDeltaMovement());

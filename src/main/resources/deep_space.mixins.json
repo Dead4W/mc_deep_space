@@ -39,7 +39,9 @@
     "sable.SablePilotTrackingMixin",
     "sable.SableSectorPhysicsMixin",
     "sable.SableSpaceHeightMixin",
-    "sable.SableSpaceGravityMixin"
+    "sable.SableSpaceGravityMixin",
+    "sable.SablePrecisePoseMixin",
+    "sable.SableTrackingInvoker"
   ],
   "injectors": {
     "defaultRequire": 1
@@ -56,6 +58,9 @@
     "client.SeamlessTransitionMixin",
     "client.FlightScreenMixin",
     "client.SpectatorSpeedMixin",
+    "client.ShipPositionSyncMixin",
+    "client.SpacePlayerTickMixin",
+    "client.SpaceUnloadedTickMixin",
     "dh.DhCurvatureMixin",
     "dh.DhHighViewMixin",
     "dh.DhSeamMixin",

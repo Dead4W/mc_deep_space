@@ -3,6 +3,7 @@ package dev.dead4w.deepspace.mixin.sable;
 import com.llamalad7.mixinextras.injector.ModifyExpressionValue;
 import com.llamalad7.mixinextras.injector.ModifyReturnValue;
 import dev.dead4w.deepspace.sable.ShipProximity;
+import dev.dead4w.deepspace.sable.ShipRange;
 import dev.ryanhcode.sable.Sable;
 import dev.ryanhcode.sable.sublevel.system.SubLevelTrackingSystem;
 import net.minecraft.server.level.ServerLevel;
@@ -25,6 +26,13 @@ public abstract class SablePilotTrackingMixin {
             at = @At(value = "INVOKE", target = "Lnet/minecraft/server/players/PlayerList;getPlayer(Ljava/util/UUID;)Lnet/minecraft/server/level/ServerPlayer;"))
     private ServerPlayer deep_space$sameLevelRecipient(ServerPlayer player) {
         return player != null && player.serverLevel() == level ? player : null;
+    }
+
+    // In space ships are networked out to the configured ship range (ShipRange).
+    @ModifyExpressionValue(method = "shouldLoad", at = @At(value = "INVOKE",
+            target = "Lnet/neoforged/neoforge/common/ModConfigSpec$DoubleValue;getAsDouble()D"))
+    private double deep_space$spaceRange(double range) {
+        return ShipRange.tracking(level, range);
     }
 
     // shouldLoad receives the live pose position. Allow delayed player updates after departure.

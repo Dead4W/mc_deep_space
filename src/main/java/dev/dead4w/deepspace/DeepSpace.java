@@ -47,7 +47,8 @@ public final class DeepSpace {
         BIOME_SOURCES.register("latitude", () -> LatitudeBiomeSource.CODEC);
     }
 
-    public DeepSpace(IEventBus modBus) {
+    public DeepSpace(IEventBus modBus, net.neoforged.fml.ModContainer container) {
+        container.registerConfig(net.neoforged.fml.config.ModConfig.Type.COMMON, DeepSpaceConfig.SPEC);
         DENSITY.register(modBus);
         BIOME_SOURCES.register(modBus);
         modBus.addListener(DeepSpace::payloads);
@@ -75,7 +76,15 @@ public final class DeepSpace {
                 .playToClient(PoleTurnPayload.TYPE, PoleTurnPayload.CODEC,
                         (p, ctx) -> ctx.player().setDeltaMovement(ctx.player().getDeltaMovement().multiply(-1, 1, -1)))
                 .playToClient(dev.dead4w.deepspace.network.PlayerMotionPayload.TYPE, dev.dead4w.deepspace.network.PlayerMotionPayload.CODEC,
-                        (p, ctx) -> ctx.player().setDeltaMovement(p.x(), p.y(), p.z()));
+                        (p, ctx) -> dev.dead4w.deepspace.client.ShipFrame.motion(ctx.player(), p))
+                .playToClient(dev.dead4w.deepspace.network.ShipRenamedPayload.TYPE, dev.dead4w.deepspace.network.ShipRenamedPayload.CODEC,
+                        (p, ctx) -> dev.dead4w.deepspace.client.ShipFrame.renamed(p))
+                .playToClient(dev.dead4w.deepspace.network.ShipGhostPayload.TYPE, dev.dead4w.deepspace.network.ShipGhostPayload.CODEC,
+                        (p, ctx) -> dev.dead4w.deepspace.client.ShipGhosts.add(p))
+                .playToClient(dev.dead4w.deepspace.network.ShipGhostPosesPayload.TYPE, dev.dead4w.deepspace.network.ShipGhostPosesPayload.CODEC,
+                        (p, ctx) -> dev.dead4w.deepspace.client.ShipGhosts.poses(p))
+                .playToClient(dev.dead4w.deepspace.network.ShipGhostRemovePayload.TYPE, dev.dead4w.deepspace.network.ShipGhostRemovePayload.CODEC,
+                        (p, ctx) -> dev.dead4w.deepspace.client.ShipGhosts.remove(p));
     }
 
     public static ResourceLocation id(String path) {

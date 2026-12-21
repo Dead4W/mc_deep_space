@@ -245,9 +245,12 @@ public final class Transfer {
         if (e.level() == to) {
             e.teleportTo(at.x, at.y, at.z);
             e.setDeltaMovement(vel);
-            if (e instanceof ServerPlayer sp) sp.connection.send(new dev.dead4w.deepspace.network.PlayerMotionPayload(vel.x, vel.y, vel.z));
+            if (e instanceof ServerPlayer sp) sp.connection.send(new dev.dead4w.deepspace.network.PlayerMotionPayload(vel.x, vel.y, vel.z, false));
             return;
         }
+        // Between space levels nothing turns or scales: the client keeps its own position and velocity.
+        boolean own = Space.is(e.level()) && Space.is(to) && scale == 1 && push.lengthSquared() == 0
+                && turn.equals(new Quaterniond(), 1e-12);
         var source = e.level().dimension().location();
         Entity moved = e.changeDimension(new DimensionTransition(to, at, vel, yaw, pitch, DimensionTransition.DO_NOTHING));
         DeepSpace.LOG.info("{} moved {} -> {} ({}), {} blocks/s", e.getName().getString(), source,
@@ -256,7 +259,7 @@ public final class Transfer {
         if (moved instanceof ServerPlayer pl) {
             pl.setDeltaMovement(vel);
             // to the client, after its respawn in the new level (vanilla's motion packet would clamp it to 78 blocks/s)
-            pl.connection.send(new dev.dead4w.deepspace.network.PlayerMotionPayload(vel.x, vel.y, vel.z));
+            pl.connection.send(new dev.dead4w.deepspace.network.PlayerMotionPayload(vel.x, vel.y, vel.z, own));
         }
     }
 }

@@ -30,6 +30,9 @@ public final class HighView {
     public static float far(float far) {
         Minecraft mc = Minecraft.getInstance();
         if (mc.level == null) return far;
+        // In space ships are drawn out to the ship range (fog is off there)
+        if (dev.dead4w.deepspace.planet.Space.is(mc.level.dimension()))
+            return (float) Math.max(far, dev.dead4w.deepspace.DeepSpaceConfig.shipRange() * 1.05);
         Planet p = Planet.of(mc.level.dimension());
         if (p == null) return far;
         double alt = mc.gameRenderer.getMainCamera().getPosition().y - p.seaLevel() + 64; // and the deepest ground

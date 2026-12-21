@@ -86,6 +86,8 @@ neoForge {
         server {
             server()
             programArgument '--nogui'
+            // ./gradlew runServer -PselfTest=ships: run that self-test (sable/ShipRangeTest) at start, then stop
+            if (project.hasProperty('selfTest')) systemProperty 'deepspace.selftest', project.property('selfTest').toString()
         }
         configureEach {
             systemProperty 'forge.logging.markers', 'REGISTRIES'

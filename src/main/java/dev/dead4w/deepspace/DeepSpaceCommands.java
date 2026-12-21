@@ -44,6 +44,23 @@ public final class DeepSpaceCommands {
     @SubscribeEvent
     public static void register(RegisterCommandsEvent e) {
         e.getDispatcher().register(Commands.literal("deepspace").requires(s -> s.hasPermission(2))
+                // ships around the player in space, also in the next space level, and how they are shown
+                .then(Commands.literal("ships").executes(c -> send(c, dev.dead4w.deepspace.sable.ShipGhosts.describe(c.getSource().getPlayerOrException())))
+                        // self-test of the ship range, without players (ShipRangeTest): PASS/FAIL lines
+                        .then(Commands.literal("test").executes(c -> {
+                            var src = c.getSource();
+                            boolean ok = dev.dead4w.deepspace.sable.ShipRangeTest.start(
+                                    l -> src.sendSuccess(() -> Component.literal(l), false), false);
+                            if (!ok) src.sendFailure(Component.literal("A ship range test is running"));
+                            return ok ? 1 : 0;
+                        }))
+                        // a test ship here (a cube of that many blocks a side)
+                        .then(Commands.literal("make").then(Commands.argument("size", IntegerArgumentType.integer(1, 16)).executes(c -> {
+                            String r = dev.dead4w.deepspace.sable.ShipGhosts.make(c.getSource().getLevel(),
+                                    BlockPos.containing(c.getSource().getPosition()), IntegerArgumentType.getInteger(c, "size"));
+                            c.getSource().sendSuccess(() -> Component.literal(r), false);
+                            return 1;
+                        }))))
                 // far terrain for Distant Horizons: error against generated chunks around, and speed
                 .then(Commands.literal("lod")
                         // the generator as DH runs it, checked by DH's own validation
