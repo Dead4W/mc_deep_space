@@ -137,6 +137,8 @@ public final class PlanetTiles {
     // ---- server state --------------------------------------------------------------------------------------------
 
     private static MinecraftServer server;
+    /** The tiles' folder, resolved once on the server thread: Minecraft's own lookup is not safe across threads. */
+    private static volatile Path root;
     /** Packed tiles recently used (bytes ready to send). */
     private static final Map<Key, byte[]> MEMORY = Collections.synchronizedMap(new LinkedHashMap<>(256, 0.75f, true) {
         @Override
@@ -168,6 +170,7 @@ public final class PlanetTiles {
     @SubscribeEvent
     static void started(ServerStartedEvent e) {
         server = e.getServer();
+        root = server.getWorldPath(LevelResource.ROOT).resolve("deep_space_planet").resolve(VERSION);
         // the look from orbit is wanted by everyone who looks from afar: made with the world, before anyone can join
         long t0 = System.nanoTime();
         int all = 0, madeAll = 0;
@@ -232,6 +235,7 @@ public final class PlanetTiles {
         for (Thread t : workers) t.interrupt();
         workers.clear();
         server = null;
+        root = null;
         QUEUE.clear();
         MEMORY.clear();
         PENDING.clear();
@@ -296,7 +300,7 @@ public final class PlanetTiles {
     }
 
     private static Path file(Key k) {
-        return server.getWorldPath(LevelResource.ROOT).resolve("deep_space_planet").resolve(VERSION)
+        return root
                 .resolve(k.dim().location().getNamespace() + "_" + k.dim().location().getPath())
                 .resolve(k.level() + "_" + k.tx() + "_" + k.tz() + ".bin");
     }
