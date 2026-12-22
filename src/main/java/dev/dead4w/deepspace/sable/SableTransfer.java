@@ -124,6 +124,7 @@ public final class SableTransfer {
         pose.position().set(t.pos());
         pose.orientation().set(q);
         ServerSubLevel dst = (ServerSubLevel) dstContainer.allocateNewSubLevel(pose);
+        if (src.getName() != null) dst.setName(src.getName());
         var plot = dst.getPlot();
         plot.newEmptyChunk(plot.getCenterChunk());
         BlockPos srcAnchor = src.getPlot().getCenterBlock(), dstAnchor = plot.getCenterBlock();
