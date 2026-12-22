@@ -116,7 +116,8 @@ public final class SableTransfer {
         // A world AABB can miss them or Sable can include them through a projected query.
         List<Entity> seats = new java.util.ArrayList<>();
         for (Entity e : from.getAllEntities()) {
-            if (e.isVehicle() && !e.isPassenger() && e.getType().is(RETAIN)
+            // Others that live there (an armor stand, the body of a player who is offline) move the same way.
+            if ((e.isVehicle() || e instanceof net.minecraft.world.entity.LivingEntity) && !e.isPassenger() && e.getType().is(RETAIN)
                     && Sable.HELPER.getContaining(from, e.blockPosition()) == src) seats.add(e);
         }
 
