@@ -144,6 +144,7 @@ public final class ShipFrame {
     static void loggedOut(ClientPlayerNetworkEvent.LoggingOut event) {
         active = null;
         pending = null;
+        placedShip = null;
         clearDrift();
     }
 
@@ -284,6 +285,8 @@ public final class ShipFrame {
     }
 
     public static void exit(Player player, ShipExitPayload exit) {
+        // Held aboard by the server (ShipBoardingClient): it places the player itself once it has the ship.
+        if (ShipBoardingClient.holding()) return;
         active = null;
         pending = null;
         clearDrift();
@@ -311,6 +314,30 @@ public final class ShipFrame {
         frame.velocity = exit.velocity();
         frame.velocityTick = player.tickCount;
         if (Space.is(player.level()) || player.getAbilities().flying) player.setOnGround(false);
+    }
+
+    /**
+     * {@link ShipBoardingClient}: the server put the player at {@code point} of {@code ship}, which the client now
+     * has. They stand still on it; in space they fly relative to it from here, as after leaving a seat.
+     */
+    public static void board(Player player, SubLevel ship, Vec3 point) {
+        active = null;
+        pending = null;
+        clearDrift();
+        placedShip = ship.getUniqueId();
+        placedTick = clientTicks;
+        player.setDeltaMovement(Vec3.ZERO);
+        ((LivingEntityMovementExtension) player).sable$getInheritedVelocity().zero();
+        var frame = new ShipFrame(ship, point);
+        player.setPos(frame.lastWorld);
+        frame.track(player);
+        if (!Space.is(player.level())) return;
+        pilot = player;
+        dismounted = player.tickCount;
+        frame.velocity = Vec3.ZERO; // the server's samples follow (ShipVelocityPayload)
+        frame.velocityTick = player.tickCount;
+        active = frame;
+        player.setOnGround(false);
     }
 
     private void track(Player player) {
@@ -446,15 +473,18 @@ public final class ShipFrame {
             // The hull has already moved this tick; the player not yet.
             Vec3 local = ship.lastPose().transformPositionInverse(player.position());
             if (!nearHull(ship, local, JOIN_MARGIN)) continue;
+            boolean placed = placedAboard(ship);
             Vec3 velocity = ship.getUniqueId().equals(departed) ? reference(player) : null;
             if (velocity == null) velocity = snapshotVelocity(client, local);
+            if (velocity == null && placed) velocity = Vec3.ZERO; // the server's samples follow
             if (velocity == null) continue;
             pilot = player;
             var frame = new ShipFrame(ship, local);
             frame.velocity = velocity;
             frame.velocityTick = player.tickCount;
-            // In the frame the player's own velocity is relative to the hull.
-            player.setDeltaMovement(player.getDeltaMovement().subtract(velocity));
+            // In the frame the player's own velocity is relative to the hull. One just put on the deck stands still
+            // on it, whatever the ship's speed.
+            player.setDeltaMovement(placed ? Vec3.ZERO : player.getDeltaMovement().subtract(velocity));
             drift = Vec3.ZERO;
             frame.track(player);
             active = frame;
@@ -464,6 +494,16 @@ public final class ShipFrame {
             return true;
         }
         return false;
+    }
+
+    // The ship the server just put the player on (board): they stand still on it, whatever its speed. Taken as world
+    // motion, a ship flying at speed would leave them behind on the first tick.
+    private static java.util.UUID placedShip;
+    private static int placedTick;
+    private static final int PLACED_TICKS = 20;
+
+    private static boolean placedAboard(SubLevel ship) {
+        return ship.getUniqueId().equals(placedShip) && clientTicks - placedTick <= PLACED_TICKS;
     }
 
     /** A hull point's velocity (blocks/tick) over the ship's last two snapshots, or null without them. */

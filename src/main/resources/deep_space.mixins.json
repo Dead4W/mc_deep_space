@@ -44,7 +44,12 @@
     "sable.SablePrecisePoseMixin",
     "sable.SableTrackingInvoker",
     "sable.SableSeatTrackingMixin",
-    "sable.SableReachMixin"
+    "sable.SableReachMixin",
+    "sable.SableLoginPointMixin",
+    "sable.SableLoginPointPoseMixin",
+    "sable.SableBoardingMovesMixin",
+    "sable.ShipCarryTickMixin",
+    "ServerPlayerRespawnAccessor"
   ],
   "injectors": {
     "defaultRequire": 1

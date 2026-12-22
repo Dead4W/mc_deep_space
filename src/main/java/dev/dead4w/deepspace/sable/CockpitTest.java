@@ -36,11 +36,22 @@ public final class CockpitTest {
     private CockpitTest() {}
 
     public static boolean enabled() {
-        return "cockpit".equals(System.getProperty("deepspace.selftest"));
+        String test = System.getProperty("deepspace.selftest");
+        return test != null && (test.equals("cockpit") || test.startsWith("cockpit:"));
     }
 
-    /** Blocks per second, each held {@link #HOLD} ticks. */
-    private static final double[] SPEEDS = {0, 1_000, 2_000, 3_000, 4_000, 5_000, 6_000, 8_000, 10_000, 20_000, 50_000, 100_000};
+    /**
+     * Blocks per second, each held {@link #HOLD} ticks. {@code -Ddeepspace.selftest=cockpit:2000} stops at that
+     * speed and closes the game with the player seated and the ship flying on: the save to log back in aboard.
+     */
+    private static final double[] SPEEDS = topSpeed(new double[]{0, 1_000, 2_000, 3_000, 4_000, 5_000, 6_000, 8_000, 10_000, 20_000, 50_000, 100_000});
+
+    private static double[] topSpeed(double[] speeds) {
+        String test = System.getProperty("deepspace.selftest", "");
+        if (!test.startsWith("cockpit:")) return speeds;
+        double top = Double.parseDouble(test.substring("cockpit:".length()));
+        return java.util.Arrays.stream(speeds).filter(s -> s <= top).toArray();
+    }
     private static final int HOLD = 80;
     private static final int SETTLE = 60;
     private static final double START_X = -480_000;

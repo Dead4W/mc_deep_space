@@ -166,6 +166,7 @@ public final class SableTransfer {
         dst.updateLastPose();
 
         ShipProximity.moved(src, dst, dstAnchor.subtract(srcAnchor));
+        ShipPoints.migrate(from, src, to, dst, dstAnchor.subtract(srcAnchor));
         for (Mount mount : mounts) mount.transfer(dst, t);
         crew.forEach((player, local) -> {
             Vec3 point = local.add(dstAnchor.getX() - srcAnchor.getX(), dstAnchor.getY() - srcAnchor.getY(),
@@ -175,6 +176,7 @@ public final class SableTransfer {
             if (player.level() != to) return;
             ((EntityMovementExtension) player).sable$setTrackingSubLevel(dst);
             player.connection.send(new ShipExitPayload(dst.getUniqueId(), point, ShipExit.velocity(dst, world)));
+            ShipBoarding.moved(player, dst, point);
         });
         for (Entity e : riders) {
             Vector3d off = turn.transform(new Vector3d(e.getX(), e.getY(), e.getZ()).sub(srcPos));

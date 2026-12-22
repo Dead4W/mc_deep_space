@@ -90,6 +90,9 @@ neoForge {
             programArgument '--nogui'
             // ./gradlew runServer -PselfTest=ships: run that self-test (sable/ShipRangeTest) at start, then stop
             if (project.hasProperty('selfTest')) systemProperty 'deepspace.selftest', project.property('selfTest').toString()
+            // ./gradlew runServer -PserverDir=run/relog-server -PselfTest=relog, with
+            // ./gradlew runClient -PquickPlay=localhost -PselfTest=relog: a server of its own beside the client (sable/RelogTest)
+            if (project.hasProperty('serverDir')) gameDirectory = project.file(project.property('serverDir').toString())
         }
         configureEach {
             systemProperty 'forge.logging.markers', 'REGISTRIES'
