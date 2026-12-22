@@ -4,6 +4,7 @@ import dev.dead4w.deepspace.DeepSpace;
 import dev.dead4w.deepspace.planet.Planet;
 import dev.dead4w.deepspace.planet.Space;
 import dev.dead4w.deepspace.planet.SpaceSectors;
+import dev.ryanhcode.sable.Sable;
 import dev.ryanhcode.sable.api.SubLevelAssemblyHelper;
 import dev.ryanhcode.sable.api.physics.handle.RigidBodyHandle;
 import dev.ryanhcode.sable.companion.math.BoundingBox3i;
@@ -37,14 +38,29 @@ public final class CockpitTest {
 
     public static boolean enabled() {
         String test = System.getProperty("deepspace.selftest");
-        return test != null && (test.equals("cockpit") || test.startsWith("cockpit:"));
+        return test != null && (test.equals("cockpit") || test.startsWith("cockpit:") || flight());
     }
+
+    /**
+     * {@code -Ddeepspace.selftest=flight}: the same ship, flown for speed. Longer phases, the ship turned back before
+     * the sector's edge except in the last phase ({@link #CROSSING}), which flies on through the edges. Tick and frame
+     * times are logged for each phase, with the client's frame limit off.
+     */
+    public static boolean flight() {
+        return "flight".equals(System.getProperty("deepspace.selftest"));
+    }
+
+    private static final double CROSSING = 100_001;
+    private static final FlightMeter TICKS = new FlightMeter();
+    private static PacketMeter packets;
+    private static long packetsSince;
+    private static double direction = 1;
 
     /**
      * Blocks per second, each held {@link #HOLD} ticks. {@code -Ddeepspace.selftest=cockpit:2000} stops at that
      * speed and closes the game with the player seated and the ship flying on: the save to log back in aboard.
      */
-    private static final double[] SPEEDS = topSpeed(new double[]{0, 1_000, 2_000, 3_000, 4_000, 5_000, 6_000, 8_000, 10_000, 20_000, 50_000, 100_000});
+    private static final double[] SPEEDS = flight() ? new double[]{0, 100, 1_000, 10_000, 100_000, CROSSING, 1} : topSpeed(new double[]{0, 1_000, 2_000, 3_000, 4_000, 5_000, 6_000, 8_000, 10_000, 20_000, 50_000, 100_000});
 
     private static double[] topSpeed(double[] speeds) {
         String test = System.getProperty("deepspace.selftest", "");
@@ -52,12 +68,14 @@ public final class CockpitTest {
         double top = Double.parseDouble(test.substring("cockpit:".length()));
         return java.util.Arrays.stream(speeds).filter(s -> s <= top).toArray();
     }
-    private static final int HOLD = 80;
+    private static final int HOLD = flight() ? 100 : 80;
     private static final int SETTLE = 60;
     private static final double START_X = -480_000;
 
     /** The speed the server now drives the ship at (blocks/s), or -1. Read by the client probe. */
     public static volatile double target = -1;
+    /** A block set in empty space in the slow phases, or null. */
+    public static volatile BlockPos marker;
     /** Set once the run is over: the client probe then closes the game. */
     public static volatile boolean finished;
 
@@ -78,8 +96,33 @@ public final class CockpitTest {
     }
 
     @SubscribeEvent
+    static void tickStart(ServerTickEvent.Pre e) {
+        if (flight() && target >= 0) TICKS.begin();
+    }
+
+    /** After a sector crossing the ship and its seat are new ones: the player's seat leads to them. */
+    private static void follow() {
+        if (!(player.getVehicle() instanceof ArmorStand mount) || mount.isRemoved()) return;
+        if (Sable.HELPER.getContaining(player.level(), mount.blockPosition()) instanceof ServerSubLevel now && now != ship) {
+            seat = mount;
+            ship = now;
+            log("ship followed to %s at %s", player.level().dimension().location(), fmt(ship.logicalPose().position()));
+        }
+    }
+
+    private static void tickSummary() {
+        log("server @%.0f blocks/s: ticks %s; %d chunks loaded in %s", target, TICKS,
+                player.serverLevel().getChunkSource().getLoadedChunksCount(), player.level().dimension().location().getPath());
+        TICKS.reset();
+        long since = packetsSince;
+        packetsSince = System.nanoTime();
+        if (packets != null && since != 0) log("packets @%.0f blocks/s:%s", target, packets.summary((packetsSince - since) / 1e9));
+    }
+
+    @SubscribeEvent
     static void tick(ServerTickEvent.Post e) {
         if (tick < 0 || player == null) return;
+        if (flight() && target >= 0) TICKS.end();
         try {
             step(e.getServer().getTickCount());
         } catch (RuntimeException ex) {
@@ -111,10 +154,15 @@ public final class CockpitTest {
                 end();
                 return;
             }
+            if (flight()) {
+                packets = PacketMeter.attach(player);
+                packetsSince = System.nanoTime();
+            }
             build(space);
             return;
         }
         if (ship == null || t < 100) return;
+        if (flight()) follow();
         if (ship.isRemoved() || seat.isRemoved()) {
             log("ship or seat lost at tick %d (ship removed %s, seat removed %s)", t, ship.isRemoved(), seat.isRemoved());
             // The ship may have moved into the next sector: the run is still useful up to here.
@@ -123,14 +171,29 @@ public final class CockpitTest {
         }
         int phase = (t - 100 - SETTLE) / HOLD;
         if (t - 100 < SETTLE) phase = 0;
+        // the crossing phase is held longer: it has up to 900 000 blocks to the edge
+        int crossing = SPEEDS.length - 2;
+        if (flight() && phase > crossing) phase = Math.max(crossing, (t - 100 - SETTLE - 80) / HOLD);
+        if (flight() && target >= 0 && (phase >= SPEEDS.length || SPEEDS[phase] != target)) tickSummary();
         if (phase >= SPEEDS.length) {
             log("done");
             end();
             return;
         }
         double speed = SPEEDS[phase];
+        // a block in an empty chunk the client was never sent, seen by it all the same (CockpitProbe)
+        if (flight() && speed != target && (speed == 0 || speed == 1)) marker = null;
+        if (flight() && marker == null && (speed == 0 || speed == 1) && t % HOLD == 40) {
+            BlockPos at = player.blockPosition().offset(0, 0, 60);
+            player.serverLevel().setBlock(at, Blocks.GLOWSTONE.defaultBlockState(), 3);
+            marker = at;
+        }
         if (target != speed) log("speed %.0f blocks/s at tick %d, ship at %s", speed, now, fmt(ship.logicalPose().position()));
         target = speed;
+        double x = ship.logicalPose().position().x();
+        if (speed == CROSSING) direction = 1; // away from the Earth
+        else if (flight() && Math.abs(x) > 400_000) direction = -Math.signum(x);
+        speed *= direction;
         RigidBodyHandle h = RigidBodyHandle.of(ship);
         if (h != null && h.isValid()) {
             Vector3d v = h.getLinearVelocity(new Vector3d());

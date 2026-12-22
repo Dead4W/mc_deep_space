@@ -11,6 +11,11 @@ import dev.dead4w.deepspace.planet.Planet;
 import dev.dead4w.deepspace.planet.PlanetTiles;
 import dev.dead4w.deepspace.planet.Transfer;
 import dev.dead4w.deepspace.planet.Sun;
+import it.unimi.dsi.fastutil.longs.Long2LongOpenHashMap;
+import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
+import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
+import it.unimi.dsi.fastutil.longs.LongSet;
+import it.unimi.dsi.fastutil.longs.LongSets;
 import net.minecraft.util.Mth;
 import net.minecraft.client.Camera;
 import net.minecraft.client.Minecraft;
@@ -99,9 +104,10 @@ public final class PlanetView {
         }
     }
 
-    private static final Map<ResourceKey<Level>, Map<Long, ClientTile>> TILES = new HashMap<>();
+    // (fastutil's: a Long's own hash of these keys is much the same for whole rows of tiles, thousands looked up a frame)
+    private static final Map<ResourceKey<Level>, Long2ObjectOpenHashMap<ClientTile>> TILES = new HashMap<>();
     /** Tile → when it was asked for (asked again if nothing came in a while). */
-    private static final Map<ResourceKey<Level>, Map<Long, Long>> ASKED = new HashMap<>();
+    private static final Map<ResourceKey<Level>, Long2LongOpenHashMap> ASKED = new HashMap<>();
     private static final ByteBufferBuilder BYTES = new ByteBufferBuilder(1 << 20);
 
     static long key(int level, int tx, int tz) {
@@ -128,8 +134,8 @@ public final class PlanetView {
         Planet planet = Planet.of(dim);
         if (planet == null) return;
         int tx = PlanetTiles.wrapTx(planet, p.level(), p.tx());
-        ClientTile t = TILES.computeIfAbsent(dim, d -> new HashMap<>())
-                .computeIfAbsent(key(p.level(), tx, p.tz()), k -> new ClientTile(planet, p.level(), tx, p.tz()));
+        Map<Long, ClientTile> here = TILES.computeIfAbsent(dim, d -> new Long2ObjectOpenHashMap<>());
+        ClientTile t = here.computeIfAbsent(key(p.level(), tx, p.tz()), k -> new ClientTile(planet, p.level(), tx, p.tz()));
         t.data = PlanetTiles.Tile.unpack(p.data());
         t.close();
         t.used = System.currentTimeMillis();
@@ -168,9 +174,9 @@ public final class PlanetView {
 
     /** Asks the server for the tiles of a planet's whole globe that are not here (each again after 20 s); how many are here. */
     static int askGlobe(Planet p) {
-        Map<Long, ClientTile> have = TILES.computeIfAbsent(p.dimension(), d -> new HashMap<>());
-        Map<Long, Long> asked = ASKED.computeIfAbsent(p.dimension(), d -> new HashMap<>());
-        int n = PlanetTiles.tilesAround(p, 0), here = 0;
+        var have = TILES.computeIfAbsent(p.dimension(), d -> new Long2ObjectOpenHashMap<>());
+        var asked = ASKED.computeIfAbsent(p.dimension(), d -> new Long2LongOpenHashMap());
+        int n =PlanetTiles.tilesAround(p, 0), here = 0;
         long now = System.currentTimeMillis();
         List<int[]> ask = new ArrayList<>();
         for (int tz = -n / 4; tz < n / 4; tz++)
@@ -181,8 +187,7 @@ public final class PlanetView {
                     here++;
                     continue;
                 }
-                Long when = asked.get(k);
-                if (when == null || now - when > 20_000) {
+                if (now - asked.get(k) > 20_000) { // 0, long ago, if never asked for
                     asked.put(k, now);
                     ask.add(new int[]{0, tx, tz});
                 }
@@ -199,6 +204,7 @@ public final class PlanetView {
             for (var m : TILES.values()) for (ClientTile t : m.values()) t.close();
             TILES.clear();
             ASKED.clear();
+            PATCHES.clear();
         });
     }
 
@@ -247,15 +253,31 @@ public final class PlanetView {
 
     // ---- tiles wanted ------------------------------------------------------------------------------------------
 
-    /** Tiles of a level within {@code r} blocks (on the map, x widened for latitude) of the point under the viewer. */
+    /** Which tiles ({@link #around}): their bounds, and the quarter of a tile the viewer is over (their order). */
+    private record Patch(int x0, int x1, int z0, int z1, long qx, long qz, List<int[]> tiles) {}
+
+    private record PatchOf(Planet planet, int level, double r) {}
+
+    /** Hundreds of tiles, sorted: kept until the viewer has moved a quarter of a tile (render thread). */
+    private static final Map<PatchOf, Patch> PATCHES = new HashMap<>();
+
+    /**
+     * Tiles of a level within {@code r} blocks (on the map, x widened for latitude) of the point under the viewer.
+     * Not to be changed: the list is kept.
+     */
     static List<int[]> around(View v, int level, double r) {
         Planet p = v.planet;
         double size = PlanetTiles.N * PlanetTiles.spacing(p, level);
         double cos = Math.max(0.3, Math.cos(2 * Math.PI * v.z / p.circumference()));
         double rx = Math.min(r / cos, p.halfC());
-        List<int[]> out = new ArrayList<>();
         int x0 = (int) Math.floor((v.x - rx) / size), x1 = (int) Math.floor((v.x + rx) / size);
         int z0 = (int) Math.floor((v.z - r) / size), z1 = (int) Math.floor((v.z + r) / size);
+        long qx = (long) Math.floor(v.x / size * 4), qz = (long) Math.floor(v.z / size * 4);
+        var of = new PatchOf(p, level, r);
+        Patch kept = PATCHES.get(of);
+        if (kept != null && kept.x0 == x0 && kept.x1 == x1 && kept.z0 == z0 && kept.z1 == z1 && kept.qx == qx && kept.qz == qz)
+            return kept.tiles;
+        List<int[]> out = new ArrayList<>();
         for (int tz = z0; tz <= z1; tz++)
             for (int tx = x0; tx <= x1; tx++) out.add(new int[]{level, PlanetTiles.wrapTx(p, level, tx), tz});
         // nearest first
@@ -264,6 +286,7 @@ public final class PlanetView {
             dx = p.wrapX(dx);
             return dx * dx + dz * dz;
         }));
+        PATCHES.put(of, new Patch(x0, x1, z0, z1, qx, qz, out));
         return out;
     }
 
@@ -275,8 +298,8 @@ public final class PlanetView {
 
     /** Asks the server for missing tiles; true when every tile of the list is here and has a mesh. */
     static boolean want(View v, List<int[]> tiles, List<int[]> ask, long now) {
-        Map<Long, ClientTile> have = TILES.computeIfAbsent(v.planet.dimension(), d -> new HashMap<>());
-        Map<Long, Long> asked = ASKED.computeIfAbsent(v.planet.dimension(), d -> new HashMap<>());
+        var have = TILES.computeIfAbsent(v.planet.dimension(), d -> new Long2ObjectOpenHashMap<>());
+        var asked = ASKED.computeIfAbsent(v.planet.dimension(), d -> new Long2LongOpenHashMap());
         boolean all = true;
         for (int[] t : tiles) {
             long k = key(t[0], t[1], t[2]);
@@ -287,8 +310,7 @@ public final class PlanetView {
                 continue;
             }
             all = false;
-            Long when = asked.get(k);
-            if (when == null || now - when > 20_000) {
+            if (now - asked.get(k) > 20_000) { // 0, long ago, if never asked for
                 asked.put(k, now);
                 ask.add(t);
             }
@@ -385,20 +407,22 @@ public final class PlanetView {
             for (int tz = -n / 4; tz < n / 4; tz++) for (int tx = -n / 2; tx < n / 2; tx++) globe.add(new int[]{0, tx, tz});
             want(v, globe, ask, now);
             // missing globe tiles: placeholders, so the planet is whole from the first frame
-            Map<Long, ClientTile> mine = TILES.computeIfAbsent(p.dimension(), d -> new HashMap<>());
-            for (int[] t : globe) mine.computeIfAbsent(key(0, t[1], t[2]), k -> new ClientTile(p, 0, t[1], t[2]));
+            var mine = TILES.computeIfAbsent(p.dimension(), d -> new Long2ObjectOpenHashMap<>());
+            for (int[] t : globe) {
+                long k = key(0, t[1], t[2]);
+                if (!mine.containsKey(k)) mine.put(k, new ClientTile(p, 0, t[1], t[2]));
+            }
             // finer tiles to draw: those here and meshed, nearest first; each only over a drawn tile of the level above
-            List<Set<Long>> drawn = new ArrayList<>();
-            drawn.add(Set.of());
-            for (int lvl = 1; lvl < LEVELS; lvl++) drawn.add(new HashSet<>());
+            List<LongSet> drawn = new ArrayList<>();
+            drawn.add(LongSets.EMPTY_SET);
+            for (int lvl = 1; lvl < LEVELS; lvl++) drawn.add(new LongOpenHashSet());
             for (int lvl = 1; lvl < LEVELS; lvl++) {
                 if (!useLevel(v, lvl)) break;
                 double r = RING[lvl];
                 want(v, around(v, lvl, r + PlanetTiles.N * PlanetTiles.spacing(p, lvl)), ask, now);
-                Map<Long, ClientTile> have = TILES.get(p.dimension());
                 int k = parts(lvl - 1);
                 for (int[] t : around(v, lvl, r)) {
-                    ClientTile ct = have.get(key(lvl, t[1], t[2]));
+                    ClientTile ct = mine.get(key(lvl, t[1], t[2]));
                     if (ct == null || ct.data == null) continue;
                     if (lvl > 1 && !drawn.get(lvl - 1).contains(key(lvl - 1, PlanetTiles.wrapTx(p, lvl - 1, Math.floorDiv(t[1], k)),
                             Math.floorDiv(t[2], k)))) continue;
@@ -427,7 +451,7 @@ public final class PlanetView {
     }
 
     private static void draw(RenderLevelStageEvent e, View v, Eye eye, Matrix4f proj, float haze,
-                             double hole, List<Set<Long>> drawn) {
+                             double hole, List<LongSet> drawn) {
         Planet p = v.planet;
         Map<Long, ClientTile> tiles = TILES.get(p.dimension());
         if (tiles == null) return;

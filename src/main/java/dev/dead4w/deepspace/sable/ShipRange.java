@@ -91,7 +91,7 @@ public final class ShipRange {
         for (ServerLevel level : server.getAllLevels()) {
             if (!Space.is(level) || !(SubLevelContainer.getContainer(level) instanceof ServerSubLevelContainer container)) continue;
             for (ServerSubLevel ship : container.getAllSubLevels()) {
-                if (watched(ship)) hold(level, ship);
+                if (watched(ship) && !FastShips.chunkless(ship)) hold(level, ship);
             }
         }
     }

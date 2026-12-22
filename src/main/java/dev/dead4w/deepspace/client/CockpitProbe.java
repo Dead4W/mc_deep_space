@@ -2,6 +2,7 @@ package dev.dead4w.deepspace.client;
 
 import dev.dead4w.deepspace.DeepSpace;
 import dev.dead4w.deepspace.sable.CockpitTest;
+import dev.dead4w.deepspace.sable.FlightMeter;
 import dev.ryanhcode.sable.Sable;
 import dev.ryanhcode.sable.api.sublevel.ClientSubLevelContainer;
 import dev.ryanhcode.sable.api.sublevel.SubLevelContainer;
@@ -13,6 +14,7 @@ import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.client.event.ClientTickEvent;
+import net.neoforged.neoforge.client.event.RenderFrameEvent;
 import net.neoforged.neoforge.client.event.RenderLevelStageEvent;
 import org.joml.Quaternionf;
 
@@ -23,6 +25,7 @@ import java.util.Locale;
 final class CockpitProbe {
     private CockpitProbe() {}
 
+    private static java.util.UUID lastShip;
     private static Vec3 baseLocal;
     private static Quaternionf baseRel;
     private static int seatedFrames;
@@ -37,10 +40,34 @@ final class CockpitProbe {
         DeepSpace.LOG.info("[cockpit test] " + String.format(Locale.ROOT, format, args));
     }
 
+    private static final FlightMeter FRAMES = new FlightMeter(), TICKS = new FlightMeter();
+
+    @SubscribeEvent
+    static void frameStart(RenderFrameEvent.Pre e) {
+        if (CockpitTest.flight() && CockpitTest.target >= 0) FRAMES.begin();
+    }
+
+    @SubscribeEvent
+    static void frameEnd(RenderFrameEvent.Post e) {
+        if (CockpitTest.flight() && CockpitTest.target >= 0) FRAMES.end();
+    }
+
+    @SubscribeEvent
+    static void clientTickStart(ClientTickEvent.Pre e) {
+        if (CockpitTest.flight() && CockpitTest.target >= 0) TICKS.begin();
+    }
+
     @SubscribeEvent
     static void clientTick(ClientTickEvent.Post e) {
         if (!CockpitTest.enabled()) return;
         var mc = Minecraft.getInstance();
+        if (CockpitTest.flight()) {
+            TICKS.end();
+            if (ticks == 0) { // the window's own limits only: the options stay as they are
+                mc.getWindow().updateVsync(false);
+                mc.getWindow().setFramerateLimit(260);
+            }
+        }
         ticks++;
         if (CockpitTest.finished && !stopping) {
             stopping = true;
@@ -107,6 +134,11 @@ final class CockpitProbe {
             }
             return;
         }
+        if (lastShip != ship.getUniqueId() && !ship.getUniqueId().equals(lastShip)) {
+            // over a sector's edge the ship is a new one, elsewhere in its plot: the seat is measured anew
+            if (lastShip != null) baseLocal = local;
+            lastShip = ship.getUniqueId();
+        }
         double dev = local.distanceTo(baseLocal);
         double ang = Math.toDegrees(new Quaternionf(baseRel).conjugate().mul(rel).angle());
         if (ang > 180) ang = 360 - ang;
@@ -128,6 +160,26 @@ final class CockpitProbe {
     }
 
     private static void summary() {
+        if (CockpitTest.flight() && phase >= 0) {
+            var mc = Minecraft.getInstance();
+            log("client @%.0f blocks/s: frames %s; ticks %s; %s", phase, FRAMES, TICKS,
+                    mc.level == null ? "no level" : mc.level.gatherChunkSourceStats());
+            if (mc.level != null && mc.player != null && phase <= 1) {
+                int missing = 0, r = mc.options.getEffectiveRenderDistance();
+                var at = mc.player.chunkPosition();
+                for (int dz = -r; dz <= r; dz++)
+                    for (int dx = -r; dx <= r; dx++)
+                        if (net.minecraft.server.level.ChunkTrackingView.isWithinDistance(at.x, at.z, r, at.x + dx, at.z + dz, false)
+                                && mc.level.getChunkSource().getChunkNow(at.x + dx, at.z + dz) == null) missing++;
+                var m = CockpitTest.marker;
+                log("chunks @%.0f: %d missing in view; block set in the void: %s, light beside it %s, sky light %d, biome %s", phase, missing,
+                        m == null ? "none" : mc.level.getBlockState(m), m == null ? "-" : mc.level.getBrightness(net.minecraft.world.level.LightLayer.BLOCK, m.above()),
+                        mc.level.getBrightness(net.minecraft.world.level.LightLayer.SKY, mc.player.blockPosition().offset(0, 30, 40)),
+                        mc.level.getBiome(mc.player.blockPosition()).getRegisteredName());
+            }
+            FRAMES.reset();
+            TICKS.reset();
+        }
         log("summary @%.0f blocks/s: %d frames, %d anomalies, camera off up to %.2f blocks / %.1f deg, feet split up to %.2f, unseated %d",
                 phase, frames, anomalies, maxDev, maxAng, maxSplit, unseated);
     }

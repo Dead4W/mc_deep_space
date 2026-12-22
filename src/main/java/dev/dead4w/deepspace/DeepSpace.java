@@ -70,6 +70,8 @@ public final class DeepSpace {
                 .playToClient(PlanetTilePayload.TYPE, PlanetTilePayload.CODEC, (p, ctx) -> {
                     if (FMLEnvironment.dist.isClient()) dev.dead4w.deepspace.client.PlanetView.receive(p);
                 })
+                .playToClient(dev.dead4w.deepspace.network.VoidChunkPayload.TYPE, dev.dead4w.deepspace.network.VoidChunkPayload.CODEC,
+                        (p, ctx) -> dev.dead4w.deepspace.client.VoidChunksClient.receive(p))
                 .playToServer(ShipResyncPayload.TYPE, ShipResyncPayload.CODEC, (p, ctx) -> {
                     if (ctx.player() instanceof ServerPlayer sp) ShipProximity.resync(sp, p.ship());
                 })

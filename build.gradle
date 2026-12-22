@@ -82,7 +82,8 @@ neoForge {
             if (project.hasProperty('quickPlay')) programArguments.addAll('--quickPlayMultiplayer', project.property('quickPlay').toString())
             // ./gradlew runClient -PquickPlayWorld='New World': straight into that single player world
             if (project.hasProperty('quickPlayWorld')) programArguments.addAll('--quickPlaySingleplayer', project.property('quickPlayWorld').toString())
-            // ./gradlew runClient -PquickPlayWorld=ds-cockpit -PselfTest=cockpit: the cockpit camera test (sable/CockpitTest)
+            // ./gradlew runClient -PquickPlayWorld=ds-cockpit -PselfTest=cockpit: the cockpit camera test (sable/CockpitTest);
+            // -PselfTest=flight: the same ship timed at speeds up to 100 000 blocks/s
             if (project.hasProperty('selfTest')) systemProperty 'deepspace.selftest', project.property('selfTest').toString()
         }
         server {

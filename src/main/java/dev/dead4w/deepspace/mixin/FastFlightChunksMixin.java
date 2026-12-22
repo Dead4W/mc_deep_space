@@ -1,6 +1,6 @@
 package dev.dead4w.deepspace.mixin;
 
-import dev.dead4w.deepspace.planet.Space;
+import dev.dead4w.deepspace.planet.SpaceChunks;
 import net.minecraft.server.level.ChunkMap;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.phys.Vec3;
@@ -30,9 +30,9 @@ public abstract class FastFlightChunksMixin {
 
     @Inject(method = "move", at = @At("HEAD"), cancellable = true)
     private void deep_space$fastFlight(ServerPlayer p, CallbackInfo ci) {
-        // A pilot in a ship's seat is carried as fast as the ship. In space there is no terrain for the ship to need;
-        // on a planet the ship collides with the chunks under it, so they still load.
-        if (p.isPassenger() && !Space.is(p.level())) return;
+        // A pilot in a ship's seat is carried as fast as the ship. In space and orbit there is no terrain for the ship
+        // to need; on a planet the ship collides with the chunks under it, so they still load.
+        if (p.isPassenger() && !SpaceChunks.emptyTerrain(p.level())) return;
         long now = p.serverLevel().getGameTime();
         Vec3 pos = p.position();
         double[] s = deep_space$seen.get(p);

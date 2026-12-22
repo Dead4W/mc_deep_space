@@ -6,8 +6,10 @@ import dev.ryanhcode.sable.api.sublevel.SubLevelContainer;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import it.unimi.dsi.fastutil.longs.LongSet;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.chunk.ChunkAccess;
+import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.chunk.LevelChunkSection;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
@@ -42,6 +44,29 @@ public final class SpaceChunks {
                 || (z1 >> shift) < origin.y || (z0 >> shift) >= origin.y + side;
     }
 
+    /**
+     * A chunk of empty space that is not loaded now, and not one of Sable's plots. Reading a block there need not load
+     * it (main thread only: elsewhere it cannot be told, and the answer is no).
+     */
+    public static boolean unloadedVoid(ServerLevel level, int chunkX, int chunkZ) {
+        if (!emptyTerrain(level) || !level.getServer().isSameThread()) return false;
+        int x = chunkX << 4, z = chunkZ << 4;
+        return level.getChunkSource().getChunkNow(chunkX, chunkZ) == null && outsidePlotsInSpace(level, x, z, x, z);
+    }
+
+    /** Whether a chunk of space is as every empty one: no blocks in it, nor beside it to light it. */
+    public static boolean plainVoid(ServerLevel level, LevelChunk chunk) {
+        if (!emptyTerrain(level)) return false;
+        ChunkPos p = chunk.getPos();
+        if (!outsidePlotsInSpace(level, p.getMinBlockX(), p.getMinBlockZ(), p.getMaxBlockX(), p.getMaxBlockZ())) return false;
+        for (int dz = -1; dz <= 1; dz++)
+            for (int dx = -1; dx <= 1; dx++) {
+                LevelChunk c = dx == 0 && dz == 0 ? chunk : level.getChunkSource().getChunkNow(p.x + dx, p.z + dz);
+                if (c != null) for (LevelChunkSection s : c.getSections()) if (!s.hasOnlyAir()) return false;
+            }
+        return true;
+    }
+
     /** Chunks of space that were read from disk (they have something, or had). */
     private static final java.util.Map<net.minecraft.resources.ResourceKey<net.minecraft.world.level.Level>, LongSet> ON_DISK = new java.util.HashMap<>();
 
@@ -55,6 +80,7 @@ public final class SpaceChunks {
 
     @SubscribeEvent
     static void stopped(ServerStoppedEvent e) {
+        dev.dead4w.deepspace.sable.FastShips.clear();
         synchronized (ON_DISK) {
             ON_DISK.clear();
         }
