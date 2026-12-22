@@ -50,6 +50,10 @@ public final class DeepSpace {
     public DeepSpace(IEventBus modBus, net.neoforged.fml.ModContainer container) {
         container.registerConfig(net.neoforged.fml.config.ModConfig.Type.COMMON, DeepSpaceConfig.SPEC);
         DENSITY.register(modBus);
+        net.neoforged.neoforge.common.NeoForge.EVENT_BUS.addListener(
+                (net.neoforged.neoforge.event.tick.PlayerTickEvent.Post event) -> {
+                    if (dev.dead4w.deepspace.planet.Space.is(event.getEntity().level())) event.getEntity().resetFallDistance();
+                });
         BIOME_SOURCES.register(modBus);
         modBus.addListener(DeepSpace::payloads);
         dev.dead4w.deepspace.dh.DhCompat.init();

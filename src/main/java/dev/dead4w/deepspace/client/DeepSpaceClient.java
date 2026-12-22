@@ -7,6 +7,8 @@ public final class DeepSpaceClient {
     private DeepSpaceClient() {}
 
     public static void init(IEventBus modBus) {
+        FreeLook.init(modBus);
+        FlightControls.init(modBus);
         modBus.addListener(PlanetView::shaders);
         Clouds.initDepth();
         modBus.addListener(Clouds::shaders);

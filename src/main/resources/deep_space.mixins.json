@@ -31,6 +31,7 @@
     "ChunkSurfaceAsyncMixin",
     "ChunkUnloadSpinMixin",
     "FastFlyingMixin",
+    "ServerFlyingMixin",
     "sable.SableMoveBlocksMixin",
     "sable.SableCollisionBoundsMixin",
     "sable.SablePilotLoadingMixin",
@@ -69,6 +70,9 @@
     "dh.DhSeamMixin",
     "dh.DhFramePlayerMixin",
     "dh.DhFrameCameraMixin",
-    "client.HighViewMixin"
+    "client.HighViewMixin",
+    "client.FreeLookTurnMixin",
+    "client.FreeLookFlyMixin",
+    "client.JetpackTravelMixin"
   ]
 }
