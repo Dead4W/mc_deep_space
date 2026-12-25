@@ -52,11 +52,13 @@ public final class SpaceSectors {
     private static synchronized ServerLevel make(MinecraftServer server, ResourceKey<Level> key) {
         ServerLevel have = server.getLevel(key);
         if (have != null) return have;
-        if (!Space.is(key)) throw new IllegalArgumentException("not a space sector: " + key.location());
+        boolean interior = Interior.index(key) > 0;
+        if (!interior && !Space.is(key)) throw new IllegalArgumentException("not a space sector: " + key.location());
         ServerLevel overworld = server.overworld();
+        var source = interior ? Interior.key(1) : Space.SUN;
         LevelStem template = server.registryAccess().registryOrThrow(Registries.LEVEL_STEM)
-                .get(ResourceKey.create(Registries.LEVEL_STEM, Space.SUN.location()));
-        if (template == null) throw new IllegalStateException("data pack dimension " + Space.SUN.location() + " is missing");
+                .get(ResourceKey.create(Registries.LEVEL_STEM, source.location()));
+        if (template == null) throw new IllegalStateException("data pack dimension " + source.location() + " is missing");
         var acc = (MinecraftServerAccessor) server;
         var storage = acc.deep_space$storage();
         try {
@@ -73,7 +75,7 @@ public final class SpaceSectors {
         server.forgeGetWorldMap().put(key, level);
         server.markWorldsDirty();
         NeoForge.EVENT_BUS.post(new LevelEvent.Load(level));
-        DeepSpace.LOG.info("Space sector {} made", key.location());
+        DeepSpace.LOG.info("Dimension {} made", key.location());
         return level;
     }
 
@@ -84,9 +86,9 @@ public final class SpaceSectors {
         Path dir = ((MinecraftServerAccessor) server).deep_space$storage().getDimensionPath(Space.SUN).getParent();
         if (!Files.isDirectory(dir)) return;
         try (var list = Files.list(dir)) {
-            list.map(p -> p.getFileName().toString()).filter(n -> NAME.matcher(n).matches())
+            list.map(p -> p.getFileName().toString()).filter(n -> NAME.matcher(n).matches() || n.startsWith("generic_earth_"))
                     .map(n -> ResourceKey.create(Registries.DIMENSION, DeepSpace.id(n)))
-                    .filter(Space::is)
+                    .filter(k -> Space.is(k) || Interior.index(k) > 0)
                     .forEach(k -> level(server, k));
         } catch (IOException ex) {
             DeepSpace.LOG.warn("Could not list the space sectors", ex);

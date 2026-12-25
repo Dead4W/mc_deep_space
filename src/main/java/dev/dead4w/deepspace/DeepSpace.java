@@ -63,6 +63,8 @@ public final class DeepSpace {
 
     private static void payloads(RegisterPayloadHandlersEvent e) {
         e.registrar("1")
+                .playToClient(dev.dead4w.deepspace.network.InteriorViewPayload.TYPE, dev.dead4w.deepspace.network.InteriorViewPayload.CODEC,
+                        (p, ctx) -> dev.dead4w.deepspace.client.InteriorView.receive(p))
                 .playToServer(PlanetRequestPayload.TYPE, PlanetRequestPayload.CODEC, (p, ctx) -> {
                     if (ctx.player() instanceof ServerPlayer sp)
                         PlanetTiles.request(sp, ResourceKey.create(Registries.DIMENSION, p.dim()), p.tiles());

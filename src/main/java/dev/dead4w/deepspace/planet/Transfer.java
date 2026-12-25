@@ -65,10 +65,14 @@ public final class Transfer {
      */
     public static @Nullable Rule rule(ServerLevel level) {
         var server = level.getServer();
+        int layer = Interior.index(level.dimension());
+        if (layer > 0) return Interior.rule(level, layer);
+        Rule down = layer == 0 ? Interior.rule(level, 0) : null;
         Planet planet = Planet.of(level.dimension());
         if (planet != null) {
             boolean orbit = Planet.isOrbit(level.dimension());
             return p -> {
+                if (down != null && p.y() < Interior.FLOOR) return down.target(p);
                 if (p.y() <= planet.spaceY()) {
                     // Same rotating map on both sides. Keep a small dead band for hovering ships.
                     if (orbit ? p.y() >= Planet.ORBIT_Y - 16 : p.y() < Planet.ORBIT_Y) return null;
@@ -136,6 +140,8 @@ public final class Transfer {
         // gravity (DeepSpaceHooks, e.g. gravity generators): a field pulling down adds, one pulling up takes away — Minecraft has only one "down"
         Planet planet = Planet.of(le.level().dimension());
         double natural = space ? 0 : planet != null ? planet.gravity() : SpaceGravity.G0;
+        int layer = Interior.index(le.level().dimension());
+        if (layer > 0 && le.getY() + Interior.depth() - layer * Interior.STEP < 4) natural = 0;
         Vector3d extra = dev.dead4w.deepspace.api.DeepSpaceHooks.extraGravity(le.level(), new Vector3d(le.getX(), le.getY() + le.getBbHeight() / 2, le.getZ()));
         if (extra != null) natural -= extra.y;
         double want = Math.max(0, natural) / SpaceGravity.G0 - 1;
@@ -210,13 +216,25 @@ public final class Transfer {
             if (en.isPassenger() || en.isRemoved()) continue;
             if (SABLE && dev.dead4w.deepspace.sable.SableTransfer.aboard(en)) continue;
             if (en.getY() > 30_000_000 || Math.abs(en.getX()) > 10_000_000) continue; // Sable's ship plots
-            Target t = rule.target(new Vector3d(en.getX(), en.getY(), en.getZ()));
+            Target t = entityTarget(rule, en);
             if (t != null) moving.add(en);
         }
         for (Entity en : moving) {
-            Target t = rule.target(new Vector3d(en.getX(), en.getY(), en.getZ()));
+            Target t = entityTarget(rule, en);
             if (t != null) teleport(en, t.level(), t.pos(), t.turn(), t.push(), t.scale());
         }
+    }
+
+    private static Target entityTarget(Rule rule, Entity en) {
+        Vector3d feet = new Vector3d(en.getX(), en.getY(), en.getZ());
+        Target target = rule.target(feet);
+        if (target == null || target.level() != en.level() || Interior.index(en.level().dimension()) <= 0)
+            return target;
+        // At the centre rotate around the middle of the body, not its feet.
+        double half = en.getBbHeight() / 2;
+        target = rule.target(feet.add(0, half, 0));
+        if (target != null) target.pos().y -= half;
+        return target;
     }
 
     /**
@@ -229,6 +247,15 @@ public final class Transfer {
 
     /** As above, the motion scaled by {@code scale} (blocks here → there), then {@code push} (blocks/tick there) added. */
     public static void teleport(Entity e, ServerLevel to, Vector3dc pos, Quaterniond turn, Vector3dc push, double scale) {
+        if (e.level() instanceof ServerLevel from && from.dimension() == Level.OVERWORLD
+                && Interior.index(to.dimension()) == 1) {
+            // A natural air pocket above the old floor has no block edit to mirror.
+            var base = net.minecraft.core.BlockPos.containing(pos.x(), Interior.FLOOR, pos.z());
+            for (int y = 0; y <= Math.ceil(e.getBbHeight()); y++) {
+                var block = base.above(y);
+                if (from.getBlockState(block).isAir()) Interior.mirror(from, block);
+            }
+        }
         Vec3 look = e.getLookAngle();
         Vector3d l = turn.transform(new Vector3d(look.x, look.y, look.z));
         float yaw = (float) (Mth.atan2(-l.x, l.z) * Mth.RAD_TO_DEG);
@@ -243,7 +270,11 @@ public final class Transfer {
         Vec3 vel = new Vec3(v.x, v.y, v.z);
         Vec3 at = new Vec3(pos.x(), pos.y(), pos.z());
         if (e.level() == to) {
-            e.teleportTo(at.x, at.y, at.z);
+            if (turn.equals(new Quaterniond(), 1e-12)) e.teleportTo(at.x, at.y, at.z);
+            else {
+                if (e instanceof ServerPlayer player) player.connection.teleport(at.x, at.y, at.z, yaw, pitch);
+                else e.moveTo(at.x, at.y, at.z, yaw, pitch);
+            }
             e.setDeltaMovement(vel);
             if (e instanceof ServerPlayer sp) sp.connection.send(new dev.dead4w.deepspace.network.PlayerMotionPayload(vel.x, vel.y, vel.z, false));
             return;

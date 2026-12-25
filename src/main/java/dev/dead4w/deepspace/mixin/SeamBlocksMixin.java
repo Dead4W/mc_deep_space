@@ -45,4 +45,11 @@ public abstract class SeamBlocksMixin {
         }
         cir.setReturnValue(level.setBlock(real, real.getZ() == pos.getZ() ? state : state.mirror(Mirror.LEFT_RIGHT), flags, depth));
     }
+
+    @Inject(method = "setBlock(Lnet/minecraft/core/BlockPos;Lnet/minecraft/world/level/block/state/BlockState;II)Z",
+            at = @At("RETURN"))
+    private void deep_space$mirror(BlockPos pos, BlockState state, int flags, int depth, CallbackInfoReturnable<Boolean> cir) {
+        if (cir.getReturnValueZ() && (Object)this instanceof ServerLevel level && level.getServer().isSameThread())
+            dev.dead4w.deepspace.planet.Interior.mirror(level, pos);
+    }
 }

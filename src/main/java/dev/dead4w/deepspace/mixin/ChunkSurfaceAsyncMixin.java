@@ -35,4 +35,20 @@ public abstract class ChunkSurfaceAsyncMixin {
             return chunk;
         }, Util.backgroundExecutor()));
     }
+
+    @Inject(method = "initializeLight", at = @At("HEAD"))
+    private static void deep_space$interior(WorldGenContext context, ChunkStep step, StaticCache2D<GenerationChunkHolder> cache,
+                                             ChunkAccess chunk, CallbackInfoReturnable<CompletableFuture<ChunkAccess>> cir) {
+        if (context.level().dimension() != net.minecraft.world.level.Level.OVERWORLD
+                || chunk.getMinBuildHeight() != -64
+                || !(context.generator() instanceof net.minecraft.world.level.levelgen.NoiseBasedChunkGenerator)) return;
+        var pos = new net.minecraft.core.BlockPos.MutableBlockPos();
+        var rock = net.minecraft.world.level.block.Blocks.DEEPSLATE.defaultBlockState();
+        var origin = chunk.getPos();
+        for (int y = -64; y < -59; y++)
+            for (int x = 0; x < 16; x++)
+                for (int z = 0; z < 16; z++)
+                    if (chunk.getBlockState(pos.set(origin.getBlockX(x), y, origin.getBlockZ(z))).is(net.minecraft.world.level.block.Blocks.BEDROCK))
+                        chunk.setBlockState(pos, rock, false);
+    }
 }

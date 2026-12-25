@@ -116,6 +116,7 @@ public final class Planet {
     }
 
     public static @Nullable Planet of(ResourceKey<Level> dimension) {
+        if (Interior.index(dimension) > 0) return OVERWORLD;
         return ALL.getOrDefault(dimension, ORBITS.get(dimension));
     }
 
