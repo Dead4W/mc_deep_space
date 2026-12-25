@@ -10,19 +10,23 @@ import net.minecraft.core.SectionPos;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.server.level.TicketType;
 import net.minecraft.world.level.BlockGetter;
+import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.LightLayer;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.event.tick.PlayerTickEvent;
 import net.neoforged.neoforge.network.PacketDistributor;
 
-import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.BitSet;
+import java.util.Comparator;
 import java.util.HashMap;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.WeakHashMap;
@@ -71,15 +75,69 @@ public final class InteriorWindow {
         else LAST.put(player, new Snapshot(level.dimension(), current));
     }
 
-    // Do not force-load local chunks for visibility tests, including across poles.
-    private static boolean blocked(ServerLevel level, BlockPos pos) {
-        var real = SeamView.canonical(level, pos);
-        if (real != null) pos = real;
-        var chunk = level.getChunkSource().getChunkNow(pos.getX() >> 4, pos.getZ() >> 4);
-        if (chunk == null) return true;
-        var state = chunk.getBlockState(pos);
-        return state.canOcclude() && state.isCollisionShapeFullBlock(level, pos);
+    // A radius of 17 spans at most four chunks on either axis. Do not keep chunk references across ticks.
+    private static final TicketType<ChunkPos> VIEW =
+            TicketType.create("deep_space_interior_view", Comparator.comparingLong(ChunkPos::toLong), 12);
+
+    private static int slot(BlockPos pos) {
+        return ((pos.getX() >> 4) & 3) | (((pos.getZ() >> 4) & 3) << 2);
     }
+
+    private static final class Chunks {
+        private final ServerLevel level;
+        private final boolean remote;
+        private final LevelChunk[] chunks = new LevelChunk[16];
+        private int checked;
+
+        Chunks(ServerLevel level, boolean remote) {
+            this.level = level;
+            this.remote = remote;
+        }
+
+        LevelChunk get(BlockPos local, BlockPos pos) {
+            int x = pos.getX() >> 4, z = pos.getZ() >> 4;
+            // Use unwrapped coordinates for the cache index. Reflected chunks may alias at a pole.
+            int slot = slot(local);
+            if ((checked & (1 << slot)) == 0) {
+                checked |= 1 << slot;
+                var cache = level.getChunkSource();
+                if (remote) {
+                    // Keep a visible chunk resident between samples without blocking on generation.
+                    var key = new ChunkPos(x, z);
+                    cache.addRegionTicket(VIEW, key, 0, key);
+                }
+                chunks[slot] = cache.getChunkNow(x, z);
+            }
+            return chunks[slot];
+        }
+
+        boolean blocked(BlockPos pos) {
+            var real = SeamView.canonical(level, pos);
+            var chunk = get(pos, real == null ? pos : real);
+            if (real != null) pos = real;
+            if (chunk == null) return true;
+            var state = chunk.getBlockState(pos);
+            return state.canOcclude() && state.isCollisionShapeFullBlock(level, pos);
+        }
+    }
+
+    // Reuse primitive storage for the flood. Only published surfaces need immutable positions.
+    private static final int WIDTH = RANGE * 2 + 3;
+    private static final int LIMIT = 32768;
+    private static final class Flood {
+        final BitSet seen = new BitSet();
+        final long[] queue = new long[LIMIT];
+        int size;
+
+        void add(BlockPos pos, int x, int z, int y) {
+            int index = (y * WIDTH + z) * WIDTH + x;
+            if (size < LIMIT && !seen.get(index)) {
+                seen.set(index);
+                queue[size++] = pos.asLong();
+            }
+        }
+    }
+    private static final ThreadLocal<Flood> FLOOD = ThreadLocal.withInitial(Flood::new);
 
     static List<Surface> sample(ServerLevel level, Vec3 eye, boolean up) {
         int i = Interior.index(level.dimension());
@@ -90,40 +148,65 @@ public final class InteriorWindow {
         int shift = (up ? -1 : 1) * (Math.min(i, next) == 0 ? STEP - FLOOR : STEP);
         int edge = up ? level.getMaxBuildHeight() - 1 : level.getMinBuildHeight();
         var center = BlockPos.containing(eye);
-        var queue = new ArrayDeque<BlockPos>();
-        var seen = new HashSet<BlockPos>();
-        var blocks = new ArrayList<Surface>();
+        var local = new Chunks(level, false);
+        // Most interior sections consist of one rock palette entry. Skip entire solid sections
+        // before doing any per-cell checks. Use the wrapped read path at the map boundaries.
+        int solid = 0;
+        if (i > 0) {
+            var pos = new BlockPos.MutableBlockPos();
+            for (int x = center.getX() - RANGE; x <= center.getX() + RANGE; x += 16) {
+                for (int z = center.getZ() - RANGE; z <= center.getZ() + RANGE; z += 16) {
+                    pos.set(x, edge, z);
+                    if (SeamView.canonical(level, pos) != null) continue;
+                    var chunk = local.get(pos, pos);
+                    if (chunk == null || !chunk.getSection(level.getSectionIndex(edge)).maybeHas(s -> !s.is(Blocks.DEEPSLATE)))
+                        solid |= 1 << slot(pos);
+                }
+            }
+            if (Integer.bitCount(solid) == 9) return List.of();
+        }
+        var flood = FLOOD.get();
+        flood.seen.clear();
+        flood.size = 0;
+        int minX = center.getX() - RANGE - 1, minZ = center.getZ() - RANGE - 1;
         var probe = new BlockPos.MutableBlockPos();
         for (int x = center.getX() - RANGE; x <= center.getX() + RANGE; x++) {
             for (int z = center.getZ() - RANGE; z <= center.getZ() + RANGE; z++) {
                 probe.set(x, edge, z);
-                if (blocked(level, probe)) continue;
-                if (!BlockGetter.traverseBlocks(eye, Vec3.atCenterOf(probe), level,
-                        (world, pos) -> blocked(world, pos) ? Boolean.FALSE : null, world -> Boolean.TRUE)) continue;
+                if ((solid & (1 << slot(probe))) != 0 || local.blocked(probe)) continue;
+                if (!BlockGetter.traverseBlocks(eye, Vec3.atCenterOf(probe), local,
+                        (world, pos) -> world.blocked(pos) ? Boolean.FALSE : null, world -> Boolean.TRUE)) continue;
                 var start = up ? probe.above() : probe.below();
-                queue.add(start);
-                seen.add(start);
+                flood.add(start, x - minX, z - minZ, 0);
             }
         }
-        // Stop at solid walls. A straight shaft can span the entire adjacent dimension.
-        while (!queue.isEmpty() && blocks.size() < 8192) {
-            var pos = queue.remove();
-            var source = pos.above(shift);
+        if (flood.size == 0) return List.of();
+        var remote = new Chunks(other, true);
+        var blocks = new ArrayList<Surface>();
+        int head = 0;
+        var source = new BlockPos.MutableBlockPos();
+        var neighbor = new BlockPos.MutableBlockPos();
+        while (head < flood.size && blocks.size() < 8192) {
+            probe.set(flood.queue[head++]);
+            source.set(probe.getX(), probe.getY() + shift, probe.getZ());
             var real = SeamView.canonical(other, source);
-            if (real != null) source = real;
-            var state = other.getBlockState(source);
+            if (real != null) source.set(real);
+            var chunk = remote.get(probe, source);
+            if (chunk == null) continue;
+            var state = chunk.getBlockState(source);
             if (!state.isAir()) {
                 int light = other.getBrightness(LightLayer.BLOCK, source)
                         | other.getBrightness(LightLayer.SKY, source) << 4;
-                blocks.add(new Surface(pos, state, light));
+                blocks.add(new Surface(probe.immutable(), state, light));
             }
-            if (state.canOcclude() && state.isCollisionShapeFullBlock(other, source) || seen.size() >= 32768) continue;
+            if (flood.size >= LIMIT || state.canOcclude() && state.isCollisionShapeFullBlock(other, source)) continue;
             for (var side : SIDES) {
-                var n = pos.relative(side);
-                if ((up ? n.getY() <= edge : n.getY() >= edge) || other.isOutsideBuildHeight(n.getY() + shift)
-                        || Math.abs(n.getX() - center.getX()) > RANGE + 1
-                        || Math.abs(n.getZ() - center.getZ()) > RANGE + 1) continue;
-                if (seen.add(n)) queue.add(n);
+                neighbor.setWithOffset(probe, side);
+                int depth = (up ? neighbor.getY() - edge : edge - neighbor.getY()) - 1;
+                int x = neighbor.getX() - minX, z = neighbor.getZ() - minZ;
+                if (depth < 0 || other.isOutsideBuildHeight(neighbor.getY() + shift)
+                        || x < 0 || z < 0 || x >= WIDTH || z >= WIDTH) continue;
+                flood.add(neighbor, x, z, depth);
             }
         }
         return blocks;

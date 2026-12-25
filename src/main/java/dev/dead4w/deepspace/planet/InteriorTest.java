@@ -27,6 +27,10 @@ public final class InteriorTest {
             check(rule.target(new Vector3d(8, -64, 8)) == null, "surface");
             var first = rule.target(new Vector3d(8, -64.1, 8));
             check(first.pos().y == 352 && Transfer.rule(first.level()).target(first.pos()) == null, "entry");
+            var fresh = first.level().getChunk(0, 0);
+            check(fresh.getHeight(net.minecraft.world.level.levelgen.Heightmap.Types.WORLD_SURFACE, 8, 8) == 367,
+                    "solid chunk height");
+            check(fresh.getSections()[0].getStates().getSerializedSize() < 16, "single-state section");
             earth.removeBlock(bottom, false);
             check(first.level().getBlockState(bottom.above(416)).isAir(), "shaft");
             check(first.level().getBlockState(bottom.above(415)).is(Blocks.DEEPSLATE), "rock");
