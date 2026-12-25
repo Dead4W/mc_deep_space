@@ -1,7 +1,7 @@
 #version 150
 
 // The clouds (drawn at half resolution, premultiplied) up onto the screen: nine bilinear taps close together, a
-// light 3 × 3 texel blur, so the march's per-pixel dither melts away and the edges stay crisp.
+// light 3 × 3 texel blur, to soften the half-resolution edges.
 uniform sampler2D Clouds;
 uniform vec2 Texel;
 
@@ -11,7 +11,7 @@ out vec4 fragColor;
 
 void main() {
     vec2 uv = ndc * 0.5 + 0.5;
-    vec2 d = Texel * 0.8;
+    vec2 d = Texel * 0.55;
     vec4 c = texture(Clouds, uv) * 0.25;
     c += (texture(Clouds, uv + vec2(d.x, 0.0)) + texture(Clouds, uv - vec2(d.x, 0.0))
         + texture(Clouds, uv + vec2(0.0, d.y)) + texture(Clouds, uv - vec2(0.0, d.y))) * 0.125;

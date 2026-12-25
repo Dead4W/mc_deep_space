@@ -52,7 +52,7 @@ public final class LatitudeBiomeSource extends BiomeSource {
         if (p == null) return main;
         int c = p.circumference();
         double x = QuartPos.toBlock(qx), z = QuartPos.toBlock(qz);
-        double lat = Math.abs(360.0 * z / c);
+        double lat = Math.abs(Math.toDegrees(p.latitude(z)));
         if (lat > 90) lat = 180 - lat; // past the pole: the same ground from the other side
         double lon = 2 * Math.PI * x / c;
         double edge = polarLatitude + 2.5 * Math.sin(5 * lon + (z < 0 ? 1.3 : 4.1)) + 1.2 * Math.sin(13 * lon + 0.7);

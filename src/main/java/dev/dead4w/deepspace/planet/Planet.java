@@ -1,5 +1,6 @@
 package dev.dead4w.deepspace.planet;
 
+import dev.dead4w.deepspace.DeepSpaceConfig;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.world.level.Level;
 import org.jetbrains.annotations.Nullable;
@@ -13,18 +14,19 @@ import java.util.Map;
 
 /**
  * A dimension wrapped onto a sphere (PLAN.md 6.3): x is longitude, looping every {@code circumference} blocks;
- * z is latitude, the poles at z = ±circumference/4 (north = -z). Past a pole the map continues on the other
- * side of the globe: (x, z) → (x + C/2, ∓C/2 - z).
+ * z is latitude, the poles at z = ±mapHeight/2 (north = -z). Past a pole the map continues on the other
+ * side of the globe: (x, z) → (x + C/2, ±mapHeight - z).
  * <p>
  * The bodies move as the real ones, on the world's clock (a day is 24000 ticks; day 0 is J2000): the Overworld and
  * Mars go round the sun ({@link Orbit}, Kepler's laws), the Moon round the Overworld; each spins about its tilted
- * axis (the Overworld's 23.4°: the seasons), the Moon showing the Overworld always the same face. All distances,
- * the sun's size and the maps are real at {@link #PER_KM}; in space the planets are {@link #SIZE} times their size.
+ * axis (the Overworld's 23.4°: the seasons), the Moon showing the Overworld always the same face. Orbital distances
+ * and the Sun's radius use {@link #PER_KM}. Planet map dimensions come from the common config.
  */
 public final class Planet {
     private final ResourceKey<Level> dimension, orbitDimension;
     private final String name;
-    private final int circumference, seaLevel, spaceY;
+    private final int seaLevel, spaceY;
+    private volatile DeepSpaceConfig.MapSize dimensions;
     private final double gravity, air, day;
     private final boolean water;
     private final @Nullable Planet parent;
@@ -36,14 +38,12 @@ public final class Planet {
     /** Sphere of influence: within it, space is this body's ({@link Space}). */
     private final double soi;
 
-    private Planet(ResourceKey<Level> dimension, String name, double radiusKm, int seaLevel, @Nullable Planet parent,
+    private Planet(ResourceKey<Level> dimension, String name, int seaLevel, @Nullable Planet parent,
                    Orbit orbit, double massRatio, double poleLonDeg, double poleLatDeg, boolean locked, double gravity,
                    double air, boolean water, double day) {
         this.dimension = dimension;
         this.orbitDimension = key("orbit_" + name);
         this.name = name;
-        // the map: the real radius; the circumference a multiple of 64 blocks (the seams and poles on chunk edges)
-        this.circumference = (int) Math.round(2 * Math.PI * radiusKm * PER_KM / 64) * 64;
         this.seaLevel = seaLevel;
         // space begins SPACE_Y blocks up under 1 g, proportionally lower under weaker gravity
         this.spaceY = (int) Math.round(SPACE_Y * gravity / SpaceGravity.G0);
@@ -65,10 +65,9 @@ public final class Planet {
      */
     public static final double PER_KM = (1 << 20) / (2 * Math.PI) / 6371.0;
     /**
-     * In space the planets are this many times their real size (a Minecraft metre looks small), while their maps
-     * keep the real one (the Overworld's: 2²⁰ around, x within ±524 288, so Sable stays precise). A planet's map,
+     * The globe radius in space is this many times the radius derived from the configured width. A planet's map,
      * ground and air and everything in it, is its space self scaled down by SIZE: map point (x, y, z) is in space at
-     * SIZE × (map radius + height) in the direction of (x, z), so a block of the map is SIZE blocks of space, and
+     * SIZE × (map radius + height) in the direction of (x, z), so one vertical map block is SIZE blocks of space, and
      * from height h over the map the planet looks as from SIZE·h over its globe. Free entity speeds scale at the crossing. Ships retain their speed.
      */
     public static final double SIZE = 3;
@@ -86,7 +85,7 @@ public final class Planet {
      * The starting planet, the Earth (6 371 km, 1 g): its orbit (the Earth-Moon barycentre's, J2000), axis tilted
      * 23.44° towards ecliptic longitude 90° (summer in the north when the sun stands there), day 24000 ticks.
      */
-    public static final Planet OVERWORLD = new Planet(Level.OVERWORLD, "earth", 6371.0, 63, null,
+    public static final Planet OVERWORLD = new Planet(Level.OVERWORLD, "earth", 63, null,
             Orbit.of(1.00000261 * AU, 0.01671123, 0, 0, 0, 102.93768193, 0, 100.46457166, 365.256363),
             3.003e-6, 90, 90 - 23.4393, false, SpaceGravity.G0, 1, true, 24000);
     /**
@@ -94,11 +93,11 @@ public final class Planet {
      * 384 400 km, tilted 5.1° (so eclipses come only near its nodes, which go round in 18.6 years), turning once a
      * month with it. Its axis follows Cassini's laws (1.5° from the ecliptic pole, opposite the orbit's).
      */
-    public static final Planet MOON = new Planet(key("moon"), "moon", 1737.4, 63, OVERWORLD,
+    public static final Planet MOON = new Planet(key("moon"), "moon", 63, OVERWORLD,
             Orbit.moon(PER_KM),
             0.0123, 0, 90 - 1.5427, true, 0.1654 * SpaceGravity.G0, 0, false, 24000 * 29.530589);
     /** PLAN 3.2: uranium, the real gravity (0.38 g), thin unbreathable air. The real Mars (3 389.5 km, axis 25.2°), sol 1.0275 days. */
-    public static final Planet MARS = new Planet(key("mars"), "mars", 3389.5, 63, null,
+    public static final Planet MARS = new Planet(key("mars"), "mars", 63, null,
             Orbit.of(1.52371034 * AU, 0.09339410, 1.84969142, 49.55953891, 0, -23.94362959, 0, -4.55343205, 686.97985),
             3.227e-7, 352.9, 63.28, false, 0.3794 * SpaceGravity.G0, 0.1, false, 24000 * 1.0274912);
     private static final Map<ResourceKey<Level>, Planet> ALL = Map.of(Level.OVERWORLD, OVERWORLD, MOON.dimension, MOON,
@@ -151,7 +150,19 @@ public final class Planet {
     public ResourceKey<Level> dimension() { return dimension; }
     /** Short name, used in the names of its space ({@link Space}). */
     public String name() { return name; }
-    public int circumference() { return circumference; }
+    // A config reload must never move seams underneath loaded chunks or baked meshes.
+    private DeepSpaceConfig.MapSize dimensions() {
+        var size = dimensions;
+        if (size == null) {
+            if (!DeepSpaceConfig.SPEC.isLoaded()) return DeepSpaceConfig.mapSize(name);
+            dimensions = size = DeepSpaceConfig.mapSize(name);
+        }
+        return size;
+    }
+
+    public int circumference() { return dimensions().width(); }
+    public int mapHeight() { return dimensions().height(); }
+    public double latitude(double z) { return -Math.PI * z / mapHeight(); }
     public int seaLevel() { return seaLevel; }
     public int spaceY() { return spaceY; }
     public double gravity() { return gravity; }
@@ -289,7 +300,7 @@ public final class Planet {
      * (+z). Right-handed like the map, so a ship keeps its shape.
      */
     public Matrix3d bodyFrame(double x, double z) {
-        double k = 2 * Math.PI / circumference, lon = k * x, lat = -k * z;
+        double k = 2 * Math.PI / circumference(), lon = k * x, lat = latitude(z);
         double cl = Math.cos(lat), sl = Math.sin(lat), co = Math.cos(lon), so = Math.sin(lon);
         return new Matrix3d(
                 -so, 0, -co,                 // east
@@ -304,7 +315,7 @@ public final class Planet {
 
     /** Map point (x, y, z) as a position in the planet's body, from its centre (it does not turn), in space blocks. */
     public Vector3d body(double x, double y, double z) {
-        double k = 2 * Math.PI / circumference, lon = k * x, lat = -k * z, cl = Math.cos(lat);
+        double k = 2 * Math.PI / circumference(), lon = k * x, lat = latitude(z), cl = Math.cos(lat);
         return new Vector3d(cl * Math.cos(lon), Math.sin(lat), -cl * Math.sin(lon)).mul(spaceRadius(y));
     }
 
@@ -323,9 +334,9 @@ public final class Planet {
         Vector3d d = spinAt(t).transformTranspose(new Vector3d(p).sub(centerAt(t)));
         double r = d.length();
         d.div(r);
-        double k = 2 * Math.PI / circumference;
+        double k = 2 * Math.PI / circumference();
         double lat = Math.asin(Math.max(-1, Math.min(1, d.y))), lon = Math.atan2(-d.z, d.x);
-        return new Vector3d(lon / k, mapY(r), -lat / k);
+        return new Vector3d(lon / k, mapY(r), -lat * mapHeight() / Math.PI);
     }
 
     /** The map's y of a distance {@code r} (space blocks) from the centre. */
@@ -345,21 +356,21 @@ public final class Planet {
 
     /** Radius of the map's sphere (sea level): its circumference / 2π. Terrain, world generation and DH use this. */
     public double mapRadius() {
-        return circumference / (2 * Math.PI);
+        return circumference() / (2 * Math.PI);
     }
 
     public int halfC() {
-        return circumference / 2;
+        return circumference() / 2;
     }
 
-    /** The pole lies at |z| = quarter. */
+    /** Distance from the equator to a pole. Retain the original method name for integrations. */
     public int quarterC() {
-        return circumference / 4;
+        return mapHeight() / 2;
     }
 
     /** Wraps x into [-C/2, C/2). */
     public double wrapX(double x) {
-        double c = circumference;
+        double c = circumference();
         return x - Math.floor((x + c / 2) / c) * c;
     }
 
@@ -395,8 +406,8 @@ public final class Planet {
     public @org.jetbrains.annotations.Nullable Crossing mirror(double x, double z, double dist) {
         int h = halfC(), q = quarterC();
         if (Math.abs(z) > q - dist && Math.abs(z) <= q) return new Crossing(wrapX(x + h), (z < 0 ? -2.0 * q : 2.0 * q) - z, true);
-        if (x > h - dist && x < h) return new Crossing(x - circumference, z, false);
-        if (x >= -h && x < -h + dist) return new Crossing(x + circumference, z, false);
+        if (x > h - dist && x < h) return new Crossing(x - circumference(), z, false);
+        if (x >= -h && x < -h + dist) return new Crossing(x + circumference(), z, false);
         return null;
     }
 
@@ -410,12 +421,12 @@ public final class Planet {
 
     private static final ThreadLocal<Cache> CACHE = ThreadLocal.withInitial(Cache::new);
 
-    /** Unit normal at block column (x, z): (cos φ cos λ, sin φ, -cos φ sin λ), λ = 2πx/C, φ = -2πz/C. */
+    /** Unit normal at block column (x, z): (cos φ cos λ, sin φ, -cos φ sin λ), λ = 2πx/C, φ = -πz/H. */
     public double[] normal(int x, int z, double[] out) {
         Cache c = CACHE.get();
         if (c.planet != this || c.x != x || c.z != z) {
-            double k = 2 * Math.PI / circumference;
-            double lon = k * x, lat = -k * z;
+            double k = 2 * Math.PI / circumference();
+            double lon = k * x, lat = latitude(z);
             double cl = Math.cos(lat);
             c.nx = cl * Math.cos(lon);
             c.ny = Math.sin(lat);

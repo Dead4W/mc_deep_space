@@ -236,7 +236,7 @@ public final class Clouds {
         shader.safeGetUniform("HoleCount").set(holes.length / 4);
 
         // the clouds at half the screen's resolution into their own target (the world's depth ends each ray where
-        // something stands in front), then blurred up onto the screen: the march's dither smoothed out, a quarter
+        // something stands in front), then blurred up onto the screen: the edges smoothed out, a quarter
         // of the work
         RenderTarget main = mc.getMainRenderTarget();
         int w = Math.max(1, main.width / 2), h = Math.max(1, main.height / 2);

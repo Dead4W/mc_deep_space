@@ -29,9 +29,10 @@ public final class PlanetSkyRenderer {
     private PlanetSkyRenderer() {}
 
     /** The dome; the stars seen through air (to magnitude 6); the fainter ones and the Milky Way, seen from space. */
-    private static VertexBuffer dome, stars, faintStars;
-    /** The stars' shader: dimmed round the sun ({@code stars.vsh}); registered with PlanetView's. */
-    static net.minecraft.client.renderer.ShaderInstance starShader;
+    private static VertexBuffer dome, stars, faintStars, screen;
+    private static Vector3d pole, centre;
+    /** Sky scattering and star glare shaders, registered by PlanetView. */
+    static net.minecraft.client.renderer.ShaderInstance starShader, skyShader;
 
     /** Space directions → the viewer's world axes (identity in space). */
     static Matrix3d spaceToWorld(ClientLevel level, Vec3 cam) {
@@ -72,9 +73,27 @@ public final class PlanetSkyRenderer {
         Matrix3d toWorld = spaceToWorld(level, cam);
         Vector3d eyeAt = PlanetView.eye(level, cam).space();
         Vector3d sun = toWorld.transform(Sun.dirFrom(eyeAt));
+        float clear = 1 - level.getRainLevel(partialTick);
+        float air = PlanetSky.skyLeft(level);
+        float vis = PlanetSky.sunVisible(level);
+        float bright = level.getStarBrightness(partialTick) * clear;
+        boolean earth = Planet.of(level.dimension()) == Planet.OVERWORLD;
+        if (skyShader != null && ((earth && air > 0) || bright > 0)) {
+            Vector3d north = toWorld.transform(new Vector3d(pole));
+            Vector3d core = toWorld.transform(new Vector3d(centre));
+            skyShader.safeGetUniform("Pole").set((float) north.x, (float) north.y, (float) north.z);
+            skyShader.safeGetUniform("Centre").set((float) core.x, (float) core.y, (float) core.z);
+            skyShader.safeGetUniform("SunDir").set((float) sun.x, (float) sun.y, (float) sun.z);
+            skyShader.safeGetUniform("Conditions").set(earth ? air : 0f, clear, Math.min(1f, bright * 2), vis);
+            RenderSystem.blendFunc(GlStateManager.SourceFactor.ONE, GlStateManager.DestFactor.ONE_MINUS_SRC_ALPHA);
+            screen.bind();
+            screen.drawWithShader(ps.last().pose(), projection, skyShader);
+            VertexBuffer.unbind();
+            RenderSystem.defaultBlendFunc();
+        }
         // sunrise / sunset glow, turned towards the sun
         float[] glow = level.effects().getSunriseColor(level.getTimeOfDay(partialTick), partialTick);
-        if (glow != null && (sun.x * sun.x + sun.z * sun.z) > 1e-6) {
+        if ((!earth || skyShader == null) && glow != null && (sun.x * sun.x + sun.z * sun.z) > 1e-6) {
             RenderSystem.setShader(GameRenderer::getPositionColorShader);
             RenderSystem.setShaderColor(1, 1, 1, 1);
             ps.pushPose();
@@ -95,17 +114,15 @@ public final class PlanetSkyRenderer {
 
         RenderSystem.blendFuncSeparate(GlStateManager.SourceFactor.SRC_ALPHA, GlStateManager.DestFactor.ONE,
                 GlStateManager.SourceFactor.ONE, GlStateManager.DestFactor.ZERO);
-        float clear = 1 - level.getRainLevel(partialTick);
         // the sun: a body of its real size (≈ 0.5° from the Overworld; it grows as one flies closer), in a glow
         // its glare is what the eye sees of it: a white-hot disc, a bright core and a wide halo (all added to the sky)
         double ang = Math.min(Sun.angularRadius(eyeAt), Math.toRadians(80));
         float disc = (float) (100 * Math.tan(ang));
-        float air = PlanetSky.skyLeft(level); // a hazy halo in the air, a tighter glare in space
         RenderSystem.setShader(GameRenderer::getPositionColorShader);
         RenderSystem.setShaderColor(1, 1, 1, 1);
         // in a solar eclipse the glare goes with the hidden disc (the Moon itself is drawn over the disc after the
         // sky, PlanetView), and at totality the corona is left: a pale ring a few sun radii wide
-        float vis = PlanetSky.sunVisible(level), glare = vis * vis;
+        float glare = vis * vis;
         glow(ps, tess, sun, Math.max(disc * 40, 30), 1f, 0.88f, 0.66f, (0.10f + 0.12f * air) * clear * glare);
         glow(ps, tess, sun, Math.max(disc * 9, 8), 1f, 0.94f, 0.80f, 0.55f * clear * glare);
         glow(ps, tess, sun, Math.max(disc * 2.5f, 2.2f), 1f, 0.98f, 0.92f, 0.95f * clear * vis);
@@ -128,7 +145,6 @@ public final class PlanetSkyRenderer {
         // the stars: fixed in space, turning with the sun
         // through air the ones a dark night shows (to magnitude 6), a little dimmed, and a hint of the Milky Way; above
         // it all of them. Vanilla's star brightness is at most 0.5 at night (1 in space, ClientLevelSkyMixin): 0.5 is full
-        float bright = level.getStarBrightness(partialTick) * clear;
         if (bright > 0) {
             ps.pushPose();
             Matrix3d starsToWorld = new Matrix3d(toWorld); // fixed in space: the planet turns under them
@@ -245,12 +261,21 @@ public final class PlanetSkyRenderer {
         dome.bind();
         dome.upload(bb.buildOrThrow());
 
+        bb = tess.begin(VertexFormat.Mode.QUADS, DefaultVertexFormat.POSITION);
+        bb.addVertex(-1, -1, 0);
+        bb.addVertex(1, -1, 0);
+        bb.addVertex(1, 1, 0);
+        bb.addVertex(-1, 1, 0);
+        screen = new VertexBuffer(VertexBuffer.Usage.STATIC);
+        screen.bind();
+        screen.upload(bb.buildOrThrow());
+
         // the stars, in space axes (the ecliptic: Orbit.direction), as a real sky has them: many more faint than
         // bright (≈ 2.8 times as many per magnitude), coloured by temperature, round soft points, the fainter ones
         // crowding into the Milky Way along the galactic plane
         RandomSource rnd = RandomSource.create(10842L);
-        Vector3d pole = dev.dead4w.deepspace.planet.Orbit.direction(Math.toRadians(180.02), Math.toRadians(29.81));
-        Vector3d centre = dev.dead4w.deepspace.planet.Orbit.direction(Math.toRadians(266.84), Math.toRadians(-5.54));
+        pole = dev.dead4w.deepspace.planet.Orbit.direction(Math.toRadians(180.02), Math.toRadians(29.81));
+        centre = dev.dead4w.deepspace.planet.Orbit.direction(Math.toRadians(266.84), Math.toRadians(-5.54));
         centre.sub(new Vector3d(pole).mul(centre.dot(pole))).normalize();
         Vector3d side = new Vector3d(pole).cross(centre);
         BufferBuilder near = tess.begin(VertexFormat.Mode.TRIANGLES, DefaultVertexFormat.POSITION_COLOR);

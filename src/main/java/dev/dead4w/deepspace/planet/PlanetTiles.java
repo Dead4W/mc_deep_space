@@ -128,6 +128,11 @@ public final class PlanetTiles {
         return (double) p.circumference() / ((double) N * tilesAround(p, level));
     }
 
+    /** The globe keeps twice as many columns as rows regardless of the map aspect ratio. */
+    public static double spacingZ(Planet p, int level) {
+        return 2.0 * p.mapHeight() / (N * tilesAround(p, level));
+    }
+
     /** Tile index wrapped into [-n/2, n/2). */
     public static int wrapTx(Planet p, int level, int tx) {
         int n = tilesAround(p, level);
@@ -300,7 +305,8 @@ public final class PlanetTiles {
     }
 
     private static Path file(Key k) {
-        return root
+        Planet p = Planet.of(k.dim());
+        return root.resolve(p.circumference() + "x" + p.mapHeight())
                 .resolve(k.dim().location().getNamespace() + "_" + k.dim().location().getPath())
                 .resolve(k.level() + "_" + k.tx() + "_" + k.tz() + ".bin");
     }
@@ -350,11 +356,11 @@ public final class PlanetTiles {
         });
         DensityFunction terrain = found[0];
         int sea = p.seaLevel();
-        double s = spacing(p, k.level());
+        double s = spacing(p, k.level()), sz = spacingZ(p, k.level());
         short[] h = new short[Tile.SAMPLES], b = new short[Tile.SAMPLES];
         for (int j = -APRON; j <= N + APRON; j++)
             for (int i = -APRON; i <= N + APRON; i++) {
-                int x = (int) Math.round((k.tx() * N + i) * s), z = (int) Math.round((k.tz() * N + j) * s);
+                int x = (int) Math.round((k.tx() * N + i) * s), z = (int) Math.round((k.tz() * N + j) * sz);
                 int qx = QuartPos.fromBlock(x), qz = QuartPos.fromBlock(z);
                 int y;
                 Holder<Biome> biome;
@@ -403,14 +409,14 @@ public final class PlanetTiles {
             if (++count > 256) break;
             int lvl = t[0];
             if (lvl < 0 || lvl >= SPACING.length) continue;
-            double size = N * spacing(p, lvl);
+            double size = N * spacing(p, lvl), sizeZ = N * spacingZ(p, lvl);
             int tx = wrapTx(p, lvl, t[1]), tz = t[2];
             if (lvl == 0 ? tz < -tilesAround(p, 0) / 4 || tz >= tilesAround(p, 0) / 4
-                    : Math.abs(p.wrapX((tx + 0.5) * size - px)) > 200_000 || Math.abs((tz + 0.5) * size - pz) > 200_000)
+                    : Math.abs(p.wrapX((tx + 0.5) * size - px)) > 200_000 || Math.abs((tz + 0.5) * sizeZ - pz) > 200_000)
                 continue;
             Key key = new Key(dim, lvl, tx, tz);
             // coarse levels first; within a level, nearest first
-            double dist = Math.hypot(p.wrapX((tx + 0.5) * size - px), (tz + 0.5) * size - pz);
+            double dist = Math.hypot(p.wrapX((tx + 0.5) * size - px), (tz + 0.5) * sizeZ - pz);
             get(key, lvl * 1e7 + dist).thenAccept(data -> {
                 MinecraftServer srv = server;
                 if (srv != null) srv.execute(() -> {

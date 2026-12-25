@@ -83,12 +83,14 @@ float threshold(float cover) {
 // the cloud field at a map point: x the cells, y the puffs (for the edges), z where clouds tower. Two samples of the
 // cells, one turned and larger, so the repeat does not show
 vec3 field(vec2 xz, float lod) {
+    // Integer turns over the full map keep the secondary field continuous when wind
+    // crosses the longitude seam. Its broader cells also break up the repeating towers.
+    vec2 cycles = round(vec2(0.344, 0.258) * (Circ / PERIOD));
+    vec2 uv2 = mat2(cycles.x, -cycles.y, cycles.y, cycles.x) * ((CamMap + xz) / Circ);
+    vec2 b = textureLod(Shapes, uv2 + vec2(0.37, 0.71), max(lod - 1.2, 0.0)).rb;
     vec2 uv = (NoiseOrigin + xz) / PERIOD;
-    vec3 a = textureLod(Shapes, uv, lod).rgb;
-    vec2 uv2 = mat2(0.8, -0.6, 0.6, 0.8) * uv * 0.43 + vec2(0.37, 0.71);
-    vec2 b = textureLod(Shapes, uv2, max(lod - 1.2, 0.0)).rb;
-    // (their mix keeps the spread of one: mean 1/2, deviation 0.16)
-    return vec3((a.r * 0.75 + b.x * 0.25 - 0.5) * 1.26 + 0.5, a.g, a.b * 0.6 + b.y * 0.4);
+    vec3 a = textureLod(Shapes, uv + (b.y - 0.5) * vec2(0.10, 0.055), lod).rgb;
+    return vec3((mix(a.r, b.x, 0.39) - 0.5) * 1.36 + 0.5, a.g, mix(a.b, b.y, 0.65));
 }
 
 // the clouds' density at a map point; step: the march's step there (how much detail it can see)
@@ -112,7 +114,7 @@ float density(vec3 m, float step, float dist) {
     // the height grows towards the cloud's core (how far over the threshold), so a cloud is a mound: thin at its
     // edges, a tower only out of its middle
     float core = smoothstep(0.0, 0.32, over);
-    float tall = (0.1 + 0.9 * tower * (0.45 + 0.55 * c.g)) * (0.25 + 0.75 * core * core);
+    float tall = (0.18 + 0.69 * tower * (0.45 + 0.55 * c.g)) * (0.32 + 0.68 * core);
     float base = 0.06 * (1.0 - tower) + 0.015;
     float hb = h - base;
     if (hb < 0.0) return 0.0;
@@ -123,16 +125,16 @@ float density(vec3 m, float step, float dist) {
     vec2 uv = (NoiseOrigin + m.xz) / PERIOD;
     float plod = max(lod - 1.0, 0.0);
     float puff = 0.5 * textureLod(Shapes, uv + m.y * vec2(0.9, 0.4) / PERIOD, plod).g
-               + 0.5 * textureLod(Shapes, uv * 1.7 + m.y * vec2(-0.5, 0.85) / PERIOD, plod).g;
+               + 0.5 * textureLod(Shapes, (CamMap + m.xz) * (round(1.7 * Circ / PERIOD) / Circ) + m.y * vec2(-0.5, 0.85) / PERIOD, plod).g;
     // a rounded top
-    float shape = over - 0.06 * hn * hn - 0.015;
+    float shape = over - 0.14 * hn * hn - 0.015;
     // the edges break up in puffs, more so high up (cauliflower tops)
     float edge = (1.0 - puff) * (0.04 + 0.06 * hn);
     if (Mode.x > 0.0 && dist < NEAR) {
-        vec3 q = vec3(NoiseOrigin.x + m.x, m.y, NoiseOrigin.y + m.z) / 140.0 + vec3(0.0, Mode.z * 0.01, 0.0);
+        vec3 q = vec3(CamMap.x + m.x, m.y, CamMap.y + m.z) / 140.0 + vec3(0.0, Mode.z * 0.01, 0.0);
         edge += (noise(q) * 0.6 + noise(q * 2.7) * 0.4 - 0.5) * 0.05 * Mode.x * (1.0 - dist / NEAR);
     }
-    float dens = clamp((shape - edge) * 5.0, 0.0, 1.0) * smoothstep(0.0, 0.025, hb) * smoothstep(1.0, 0.8, hn);
+    float dens = clamp((shape - edge) * 5.0, 0.0, 1.0) * smoothstep(0.0, 0.025, hb) * (1.0 - smoothstep(0.68, 1.0, hn));
     if (Mode.x > 0.0 && dist < 8000.0) {
         for (int i = 0; i < HoleCount; i++) {
             float r = Holes[i].w;
@@ -169,6 +171,8 @@ void main() {
     vec4 a = InvViewProj * vec4(ndc, -1.0, 1.0);
     vec4 b = InvViewProj * vec4(ndc, 1.0, 1.0);
     vec3 dir = normalize(b.xyz / b.w - a.xyz / a.w);
+
+    float pixelAngle = max(length(dFdx(dir)), length(dFdy(dir)));
 
     // the ground (the sea's sphere) and the world drawn (its depth) stand in front of what is past them
     float limit = FAR;
@@ -208,7 +212,7 @@ void main() {
     float day = smoothstep(-0.12, 0.2, SunDir.y);
     // the light of the sky round the clouds and the haze far off, by the sun; at night a faint grey (starlight,
     // the moon): dark shapes against the dark sky
-    vec3 skyLight = vec3(0.45, 0.6, 0.85) * (0.12 + 0.88 * day);
+    vec3 skyLight = vec3(0.45, 0.6, 0.85) * (0.17 + 0.83 * day);
     vec3 ambient = skyLight * 0.8 + vec3(0.04);
     vec3 haze = mix(vec3(0.03, 0.04, 0.06), vec3(0.68, 0.76, 0.88), day);
     float mu = dot(dir, SunDir);
@@ -217,43 +221,41 @@ void main() {
 
     vec3 col = vec3(0.0);
     float T = 1.0;
-    // the samples at fixed distances from the camera (20 blocks apart to 670, then each 3% further), so they do not
-    // crawl over the clouds as the ray's entry moves (shimmer); a fixed dither per pixel between them
-    // (interleaved gradient noise: even over a few pixels, so the blur after (clouds_blit) evens it out)
-    float jitter = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
-    const float KNEE = 20.0 / 0.03;
+    // A ray crosses at most one layer thickness per segment. Sample that thickness
+    // even when looking down from orbit. Use the angular pixel size to filter distant cells.
     for (int segment = 0; segment < 2; segment++) {
         float t0 = segment == 0 ? start : lo.y;
         float t1 = segment == 0 && gap ? lo.x : end;
         if (t1 > t0) {
-            float k = t0 < KNEE ? floor(t0 / 20.0) : floor(log(t0 / KNEE) / log(1.03));
-            float t = t0 < KNEE ? k * 20.0 : KNEE * pow(1.03, k);
-            float dt = 0.0;
-            for (int i = 0; i < 180; i++) {
-                dt = max(20.0, t * 0.03);
-                float ts = t + dt * jitter;
-                t += dt;
-                if (ts < t0) continue;
-                if (ts >= t1) break;
+            float span = t1 - t0;
+            // Clip the last interval instead of moving every sample when the count changes.
+            float spacing = clamp(max(65.0, t0 * pixelAngle), span / 192.0, span / 48.0);
+            for (int i = 0; i < 192; i++) {
+                float offset = float(i) * spacing;
+                if (offset >= span) break;
+                float dt = min(spacing, span - offset);
+                float ts = t0 + offset + 0.5 * dt;
                 vec3 m = toMap(dir * ts);
-                float d = density(m, dt, ts);
+                float footprint = max(spacing, ts * pixelAngle);
+                float d = density(m, footprint, ts);
                 if (d > 0.001) {
                     // light: how much cloud lies towards the sun (the bases dark under thick clouds, the tops bright)
                     // (three samples out to 700 blocks: the middles of big clouds in their own shadow)
-                    float od = density(m + SunDir * 60.0, 40.0, ts) * 100.0 + density(m + SunDir * 220.0, 120.0, ts) * 200.0
-                            + density(m + SunDir * 700.0, 300.0, ts) * 450.0;
+                    float od = density(m + SunDir * 60.0, max(footprint, 40.0), ts) * 100.0
+                            + density(m + SunDir * 220.0, max(footprint, 120.0), ts) * 200.0
+                            + density(m + SunDir * 700.0, max(footprint, 300.0), ts) * 450.0;
                     float lit = exp(-od * 0.012);
                     // a little light makes it in even deep (the many scatterings), dark crevices at the very edge (powder)
                     float powder = 1.0 - exp(-d * 2.5);
                     float hgt = clamp((m.y - Layer.y) / (Layer.z - Layer.y), 0.0, 1.0);
-                    vec3 c = sunCol * (lit * phase + 0.3 * exp(-od * 0.002)) * mix(0.7, 1.0, powder)
-                            + ambient * (0.55 + 0.45 * hgt);
+                    vec3 c = sunCol * (lit * phase + 0.21 * exp(-od * 0.002)) * mix(0.7, 1.0, powder)
+                            + ambient * (mix(0.65, 0.42, day) + 0.62 * hgt);
                     // a film's curve: bright parts roll off instead of clipping to flat white
-                    c = vec3(1.0) - exp(-c * 2.2);
+                    c = vec3(1.0) - exp(-c * 1.85);
                     // far off, into the haze, and thinner
-                    float fade = smoothstep(12000.0, FAR, ts);
-                    c = mix(c, haze, fade * 0.75);
-                    float ext = exp(-d * dt * 0.012 * (1.0 - fade * 0.6));
+                    float fade = smoothstep(12000.0, 85000.0, ts);
+                    c = mix(c, haze, fade * 0.58);
+                    float ext = exp(-d * dt * 0.009 * (1.0 - fade * 0.8));
                     col += T * (1.0 - ext) * c;
                     T *= ext;
                     if (T < 0.02) break;

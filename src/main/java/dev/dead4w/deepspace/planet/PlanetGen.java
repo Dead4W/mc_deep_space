@@ -16,7 +16,7 @@ public final class PlanetGen {
         ResourceKey<Level> dim = BUILDING.get();
         Planet planet = dim == null ? null : Planet.of(dim);
         if (planet == null || Planet.isOrbit(dim) || Boolean.getBoolean("deep_space.flatWorld")) return router; // flag: perf comparison
-        DeepSpace.LOG.info("Planet generation for {}: circumference {} blocks", dim.location(), planet.circumference());
+        DeepSpace.LOG.info("Planet generation for {}: map {} x {} blocks", dim.location(), planet.circumference(), planet.mapHeight());
         return router.mapAll(new SphereNoise(planet));
     }
 }

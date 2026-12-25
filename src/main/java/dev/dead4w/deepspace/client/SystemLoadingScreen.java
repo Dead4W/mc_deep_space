@@ -537,16 +537,17 @@ public final class SystemLoadingScreen {
             if (img == null) return;
             int c = planet.circumference();
             double s = PlanetTiles.spacing(planet, 0), span = PlanetTiles.N * s;
+            double sz = PlanetTiles.spacingZ(planet, 0), spanZ = PlanetTiles.N * sz;
             int sea = planet.water() ? planet.seaLevel() : Integer.MIN_VALUE;
             for (int py = 0; py < TH; py++)
                 for (int px = 0; px < TW; px++) {
-                    double x = ((px + 0.5) / TW - 0.5) * c, z = ((py + 0.5) / TH - 0.5) * c / 2.0;
-                    int tx = (int) Math.floor(x / span), tz = (int) Math.floor(z / span);
+                    double x = ((px + 0.5) / TW - 0.5) * c, z = ((py + 0.5) / TH - 0.5) * planet.mapHeight();
+                    int tx = (int) Math.floor(x / span), tz = (int) Math.floor(z / spanZ);
                     if (tz < -n / 4 || tz >= n / 4) continue;
                     PlanetTiles.Tile t = tiles[(tz + n / 4) * n + Math.floorMod(tx + n / 2, n)];
                     if (t == null) continue;
                     int i = Mth.clamp((int) Math.round((x - (double) tx * span) / s), 0, PlanetTiles.N);
-                    int j = Mth.clamp((int) Math.round((z - (double) tz * span) / s), 0, PlanetTiles.N);
+                    int j = Mth.clamp((int) Math.round((z - (double) tz * spanZ) / sz), 0, PlanetTiles.N);
                     int idx = (j + PlanetTiles.APRON) * PlanetTiles.W + i + PlanetTiles.APRON;
                     Biome b = biomes.byId(t.biome()[idx]);
                     int rgb = PlanetColors.of(b, b == null ? null : biomes.getKey(b), t.height()[idx], sea, x, z);

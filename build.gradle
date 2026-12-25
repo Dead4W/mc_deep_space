@@ -77,6 +77,11 @@ neoForge {
     runs {
         client {
             client()
+            if (project.hasProperty("shotDir")) {
+                gameDirectory = project.file(project.property("shotDir").toString())
+                programArguments.addAll("--width", "1280", "--height", "720")
+                systemProperty "deep_space.spawnRadius", "0"
+            }
             jvmArgument '-Xmx8G'
             // ./gradlew runClient -PquickPlay=localhost: straight into that server
             if (project.hasProperty('quickPlay')) programArguments.addAll('--quickPlayMultiplayer', project.property('quickPlay').toString())
@@ -125,6 +130,7 @@ var generateModMetadata = tasks.register('generateModMetadata', ProcessResources
     into 'build/generated/sources/modMetadata'
 }
 sourceSets.main.resources.srcDir generateModMetadata
+if (project.hasProperty("shotDir")) sourceSets.main.java.srcDir("tools/screenshots")
 neoForge.ideSyncTask generateModMetadata
 
 publishing {

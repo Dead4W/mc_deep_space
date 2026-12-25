@@ -122,6 +122,8 @@ public final class PlanetView {
                     FORMAT), s -> shader = s);
             e.registerShader(new ShaderInstance(e.getResourceProvider(), DeepSpace.id("planet_air"),
                     DefaultVertexFormat.POSITION), s -> airShader = s);
+            e.registerShader(new ShaderInstance(e.getResourceProvider(), DeepSpace.id("skylight"),
+                    DefaultVertexFormat.POSITION), s -> PlanetSkyRenderer.skyShader = s);
             e.registerShader(new ShaderInstance(e.getResourceProvider(), DeepSpace.id("stars"),
                     DefaultVertexFormat.POSITION_COLOR), s -> PlanetSkyRenderer.starShader = s);
         } catch (IOException ex) {
@@ -203,6 +205,8 @@ public final class PlanetView {
         RenderSystem.recordRenderCall(() -> {
             for (var m : TILES.values()) for (ClientTile t : m.values()) t.close();
             TILES.clear();
+            for (VertexBuffer vb : BASES.values()) vb.close();
+            BASES.clear();
             ASKED.clear();
             PATCHES.clear();
         });
@@ -268,11 +272,16 @@ public final class PlanetView {
     static List<int[]> around(View v, int level, double r) {
         Planet p = v.planet;
         double size = PlanetTiles.N * PlanetTiles.spacing(p, level);
-        double cos = Math.max(0.3, Math.cos(2 * Math.PI * v.z / p.circumference()));
+        double sizeZ = PlanetTiles.N * PlanetTiles.spacingZ(p, level);
+        double cos = Math.max(0.3, Math.cos(p.latitude(v.z)));
         double rx = Math.min(r / cos, p.halfC());
         int x0 = (int) Math.floor((v.x - rx) / size), x1 = (int) Math.floor((v.x + rx) / size);
-        int z0 = (int) Math.floor((v.z - r) / size), z1 = (int) Math.floor((v.z + r) / size);
-        long qx = (long) Math.floor(v.x / size * 4), qz = (long) Math.floor(v.z / size * 4);
+        int columns = PlanetTiles.tilesAround(p, level);
+        x1 = Math.min(x1, x0 + columns - 1);
+        int pole = columns / 4;
+        int z0 = Math.max(-pole, (int) Math.floor((v.z - r) / sizeZ));
+        int z1 = Math.min(pole - 1, (int) Math.floor((v.z + r) / sizeZ));
+        long qx = (long) Math.floor(v.x / size * 4), qz = (long) Math.floor(v.z / sizeZ * 4);
         var of = new PatchOf(p, level, r);
         Patch kept = PATCHES.get(of);
         if (kept != null && kept.x0 == x0 && kept.x1 == x1 && kept.z0 == z0 && kept.z1 == z1 && kept.qx == qx && kept.qz == qz)
@@ -282,7 +291,7 @@ public final class PlanetView {
             for (int tx = x0; tx <= x1; tx++) out.add(new int[]{level, PlanetTiles.wrapTx(p, level, tx), tz});
         // nearest first
         out.sort(Comparator.comparingDouble(t -> {
-            double dx = (t[1] + 0.5) * size - v.x, dz = (t[2] + 0.5) * size - v.z;
+            double dx = (t[1] + 0.5) * size - v.x, dz = (t[2] + 0.5) * sizeZ - v.z;
             dx = p.wrapX(dx);
             return dx * dx + dz * dz;
         }));
@@ -290,10 +299,16 @@ public final class PlanetView {
         return out;
     }
 
+    private static double ring(Planet p, int level) {
+        // Limit the number of fine tiles when the planet is smaller than the original rings.
+        double step = Math.min(PlanetTiles.spacing(p, level), PlanetTiles.spacingZ(p, level));
+        return Math.min(RING[level], PlanetTiles.N * step * 15);
+    }
+
     static boolean useLevel(View v, int level) {
-        double lat = Math.abs(2 * Math.PI * v.z / v.planet.circumference());
+        double lat = Math.abs(v.planet.latitude(v.z));
         if (lat > Math.toRadians(70)) return false; // near the poles the rings would need every longitude: globe only
-        return v.alt < ALT[level];
+        return v.alt < ALT[level] * ring(v.planet, level) / RING[level];
     }
 
     /** Asks the server for missing tiles; true when every tile of the list is here and has a mesh. */
@@ -406,11 +421,18 @@ public final class PlanetView {
             int n = PlanetTiles.tilesAround(p, 0);
             for (int tz = -n / 4; tz < n / 4; tz++) for (int tx = -n / 2; tx < n / 2; tx++) globe.add(new int[]{0, tx, tz});
             want(v, globe, ask, now);
-            // missing globe tiles: placeholders, so the planet is whole from the first frame
+            // Build the globe before detail rings can consume the frame budget. Until its
+            // tiles arrive, a single low-poly sphere covers the gaps, including the limb.
             var mine = TILES.computeIfAbsent(p.dimension(), d -> new Long2ObjectOpenHashMap<>());
+            boolean incomplete = false;
             for (int[] t : globe) {
                 long k = key(0, t[1], t[2]);
-                if (!mine.containsKey(k)) mine.put(k, new ClientTile(p, 0, t[1], t[2]));
+                ClientTile base = mine.computeIfAbsent(k, ignored -> new ClientTile(p, 0, t[1], t[2]));
+                if (base.data != null && base.vb == null && built < BUILDS) {
+                    build(base);
+                    built++;
+                }
+                incomplete |= base.vb == null;
             }
             // finer tiles to draw: those here and meshed, nearest first; each only over a drawn tile of the level above
             List<LongSet> drawn = new ArrayList<>();
@@ -418,7 +440,7 @@ public final class PlanetView {
             for (int lvl = 1; lvl < LEVELS; lvl++) drawn.add(new LongOpenHashSet());
             for (int lvl = 1; lvl < LEVELS; lvl++) {
                 if (!useLevel(v, lvl)) break;
-                double r = RING[lvl];
+                double r = ring(p, lvl);
                 want(v, around(v, lvl, r + PlanetTiles.N * PlanetTiles.spacing(p, lvl)), ask, now);
                 int k = parts(lvl - 1);
                 for (int[] t : around(v, lvl, r)) {
@@ -441,7 +463,7 @@ public final class PlanetView {
                     PacketDistributor.sendToServer(new PlanetRequestPayload(p.dimension().location(),
                             new ArrayList<>(ask.subList(i, Math.min(ask.size(), i + 256)))));
             }
-            draw(e, v, eye, proj, v.onPlanet ? 0 : haze, v.onPlanet ? hole : 0, drawn);
+            draw(e, v, eye, proj, v.onPlanet ? 0 : haze, v.onPlanet ? hole : 0, drawn, incomplete);
         }
         if (views.stream().anyMatch(v -> v.onPlanet && Clouds.amount(v.planet) > 0))
             Clouds.capturePlanetDepth(proj, e.getModelViewMatrix());
@@ -451,7 +473,7 @@ public final class PlanetView {
     }
 
     private static void draw(RenderLevelStageEvent e, View v, Eye eye, Matrix4f proj, float haze,
-                             double hole, List<LongSet> drawn) {
+                             double hole, List<LongSet> drawn, boolean incomplete) {
         Planet p = v.planet;
         Map<Long, ClientTile> tiles = TILES.get(p.dimension());
         if (tiles == null) return;
@@ -500,13 +522,14 @@ public final class PlanetView {
         // on the planet the real chunks are drawn inside the render distance: leave that hole
         shader.safeGetUniform("Rings").set((float) (hole * Planet.SIZE), 1e9f); // map blocks → the mesh's
         long now = System.currentTimeMillis();
+        if (incomplete) {
+            shader.safeGetUniform("Morph").set(1e9f, 2e9f, 0f);
+            VertexBuffer base = BASES.computeIfAbsent(p, PlanetView::baseSphere);
+            base.bind();
+            base.drawWithShader(mv, proj, shader);
+        }
         for (ClientTile ct : tiles.values()) {
-            if (ct.level > 0 && (ct.data == null || !drawn.get(ct.level).contains(key(ct.level, ct.tx, ct.tz)))) continue;
-            if (ct.vb == null) {
-                if (built >= BUILDS) continue;
-                build(ct);
-                built++;
-            }
+            if (ct.vb == null || (ct.level > 0 && !drawn.get(ct.level).contains(key(ct.level, ct.tx, ct.tz)))) continue;
             // parts of it under finer tiles that are drawn
             boolean[] covered = null;
             if (ct.level < LEVELS - 1 && !drawn.get(ct.level + 1).isEmpty()) {
@@ -585,6 +608,24 @@ public final class PlanetView {
         RenderSystem.disableBlend();
     }
 
+    private static final Map<Planet, VertexBuffer> BASES = new HashMap<>();
+
+    /** A closed surface below the lowest terrain, using the same depth and lighting as the tiles. */
+    private static VertexBuffer baseSphere(Planet p) {
+        int color = p.water() ? 0xFF173968 : p == Planet.MARS ? 0xFFAC6041 : 0xFF888888;
+        float radius = (float) p.spaceRadius(p.seaLevel() - 384);
+        BufferBuilder bb = new BufferBuilder(BYTES, VertexFormat.Mode.QUADS, FORMAT);
+        int lon = 128, lat = 64;
+        for (int j = 0; j < lat; j++)
+            for (int i = 0; i < lon; i++)
+                for (int k = 0; k < 4; k++) {
+                    Vector3f n = dir(i + (k == 1 || k == 2 ? 1 : 0), j + k / 2, lon, lat);
+                    bb.addVertex(n.x * radius, n.y * radius, n.z * radius).setColor(color)
+                            .setUv(0, 0).setUv1(0, 0).setUv2(0, 0).setNormal(n.x, n.y, n.z);
+                }
+        return upload(bb.buildOrThrow());
+    }
+
     /** A unit sphere of triangles. */
     private static VertexBuffer sphere(int lon, int lat) {
         BufferBuilder bb = Tesselator.getInstance().begin(VertexFormat.Mode.TRIANGLES, DefaultVertexFormat.POSITION);
@@ -640,8 +681,8 @@ public final class PlanetView {
             shader.safeGetUniform("Morph").set(1e9f, 2e9f, 0f);
             return;
         }
-        double climb = Mth.clamp((ALT[ct.level] - v.alt) / (0.5 * ALT[ct.level]), 0, 1);
-        float end = (float) (RING[ct.level] * climb * Planet.SIZE), start = end * 0.3f; // the ring is in map blocks, the mesh in space
+        double climb = Mth.clamp(2 * (1 - v.alt / (ALT[ct.level] * ring(ct.planet, ct.level) / RING[ct.level])), 0, 1);
+        float end = (float) (ring(ct.planet, ct.level) * climb * Planet.SIZE), start = end * 0.3f; // the ring is in map blocks, the mesh in space
         float young = 1 - Mth.clamp((now - ct.born) / FADE_IN, 0, 1);
         shader.safeGetUniform("Morph").set(start, Math.max(end, start + 1), young * young * (3 - 2 * young));
     }
@@ -782,7 +823,7 @@ public final class PlanetView {
     private static void filterPolarRows(ClientTile ct, float[] pos, int[] col) {
         Planet p = ct.planet;
         int n = PlanetTiles.N, w = PlanetTiles.W, a = PlanetTiles.APRON;
-        double step = PlanetTiles.spacing(p, 0);
+        double step = PlanetTiles.spacing(p, 0), stepZ = PlanetTiles.spacingZ(p, 0);
         int sea = p.water() ? p.seaLevel() : Integer.MIN_VALUE;
         var biomes = Minecraft.getInstance().level.registryAccess().registryOrThrow(Registries.BIOME);
         var west = tile(p, 0, PlanetTiles.wrapTx(p, 0, ct.tx - 1), ct.tz);
@@ -791,7 +832,7 @@ public final class PlanetView {
         for (int j = 0; j < w; j++) {
             int radius = polarRadius(ct, j);
             if (radius == 0) continue;
-            double z = (ct.tz * n + j - a) * step;
+            double z = (ct.tz * n + j - a) * stepZ;
             for (int i = -radius; i < w + radius; i++) {
                 var data = i < a ? west : i >= n + a ? east : ct.data;
                 int local = i < a ? i + n : i >= n + a ? i - n : i;
@@ -830,7 +871,7 @@ public final class PlanetView {
     private static Grid grid(ClientTile ct) {
         Planet p = ct.planet;
         int n = PlanetTiles.N, w = PlanetTiles.W, a = PlanetTiles.APRON;
-        double s = PlanetTiles.spacing(p, ct.level);
+        double s = PlanetTiles.spacing(p, ct.level), sz = PlanetTiles.spacingZ(p, ct.level);
         var biomes = Minecraft.getInstance().level.registryAccess().registryOrThrow(Registries.BIOME);
         float[] pos = new float[w * w * 3];
         int[] col = new int[w * w];
@@ -839,7 +880,7 @@ public final class PlanetView {
         for (int j = 0; j < w; j++)
             for (int i = 0; i < w; i++) {
                 int idx = j * w + i;
-                double x = (double) (ct.tx * n + i - a) * s, z = (double) (ct.tz * n + j - a) * s;
+                double x = (double) (ct.tx * n + i - a) * s, z = (double) (ct.tz * n + j - a) * sz;
                 int h = ct.data == null ? (p.water() ? p.seaLevel() - 20 : p.seaLevel()) : ct.data.height()[idx];
                 Vector3d v = p.body(x, p.water() ? Math.max(h, p.seaLevel()) : h, z); // the body: it turns when drawn
                 pos[idx * 3] = (float) v.x;
