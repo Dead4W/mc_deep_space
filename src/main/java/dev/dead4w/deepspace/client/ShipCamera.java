@@ -6,6 +6,8 @@ import dev.ryanhcode.sable.mixinhelpers.camera.new_camera_types.SableCameraTypes
 import net.minecraft.client.CameraType;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.LocalPlayer;
+import net.minecraft.commands.arguments.EntityAnchorArgument.Anchor;
+import net.minecraft.world.phys.Vec3;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
@@ -17,7 +19,7 @@ import java.util.UUID;
 /** Sable falls back to first person if the seat or its plot hasn't arrived yet. */
 @EventBusSubscriber(modid = DeepSpace.MOD_ID, value = Dist.CLIENT)
 public final class ShipCamera {
-    private record View(LocalPlayer player, UUID seat, CameraType type, int expires) {}
+    private record View(LocalPlayer player, UUID seat, CameraType type, Vec3 localLook, int expires) {}
     private static View mounted;
     private static View pending;
 
@@ -28,7 +30,7 @@ public final class ShipCamera {
         pending = null;
         if (mounted != null && mounted.player == old && old.tickCount <= mounted.expires
                 && !old.isDeadOrDying() && SeamlessTransition.between(next.level().dimension(), old.level().dimension())) {
-            pending = new View(next, mounted.seat, mounted.type, next.tickCount + 60);
+            pending = new View(next, mounted.seat, mounted.type, mounted.localLook, next.tickCount + 60);
         }
         mounted = null;
     }
@@ -40,14 +42,18 @@ public final class ShipCamera {
         if (player == null) return;
         var seat = player.getVehicle();
         var type = mc.options.getCameraType();
+        var ship = seat == null ? null : Sable.HELPER.getContaining(player.level(), seat.position());
         if (pending != null) {
             if (player != pending.player || player.tickCount > pending.expires
                     || (type != pending.type && type != CameraType.FIRST_PERSON)
                     || (seat != null && !seat.getUUID().equals(pending.seat))) {
                 pending = null;
-            } else if (seat != null && Sable.HELPER.getContaining(player.level(), seat.position()) != null) {
+            } else if (ship != null) {
                 type = pending.type;
                 mc.options.setCameraType(type);
+                Vec3 look = type == SableCameraTypes.SUB_LEVEL_VIEW_UNLOCKED
+                        ? ship.logicalPose().transformNormal(pending.localLook) : pending.localLook;
+                player.lookAt(Anchor.EYES, player.getEyePosition().add(look));
                 mc.levelRenderer.needsUpdate();
                 pending = null;
             } else {
@@ -56,9 +62,16 @@ public final class ShipCamera {
         }
 
         // The dismount packet can precede the dimension change by a frame.
-        if (seat != null) {
-            mounted = type == SableCameraTypes.SUB_LEVEL_VIEW || type == SableCameraTypes.SUB_LEVEL_VIEW_UNLOCKED
-                    ? new View(player, seat.getUUID(), type, player.tickCount + 5) : null;
+        if (ship != null) {
+            // Sable stores unlocked look in world axes and locked look in ship axes.
+            boolean unlocked = type == SableCameraTypes.SUB_LEVEL_VIEW_UNLOCKED;
+            if (unlocked || type == SableCameraTypes.SUB_LEVEL_VIEW) {
+                Vec3 look = player.getLookAngle();
+                if (unlocked) look = ship.logicalPose().transformNormalInverse(look);
+                mounted = new View(player, seat.getUUID(), type, look, player.tickCount + 5);
+            } else {
+                mounted = null;
+            }
         } else if (mounted != null && player.tickCount > mounted.expires) {
             mounted = null;
         }
