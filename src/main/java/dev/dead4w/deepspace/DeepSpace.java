@@ -84,6 +84,10 @@ public final class DeepSpace {
                 .playToServer(dev.dead4w.deepspace.network.ShipBoardAckPayload.TYPE, dev.dead4w.deepspace.network.ShipBoardAckPayload.CODEC, (p, ctx) -> {
                     if (ctx.player() instanceof ServerPlayer sp) dev.dead4w.deepspace.sable.ShipBoarding.confirmed(sp, p.seq());
                 })
+                .playBidirectional(dev.dead4w.deepspace.network.PlayerTiltPayload.TYPE, dev.dead4w.deepspace.network.PlayerTiltPayload.CODEC, (p, ctx) -> {
+                    if (ctx.player() instanceof ServerPlayer sp) PlayerTilts.receive(sp, p);
+                    else dev.dead4w.deepspace.client.FreeLookModel.receive(p);
+                })
                 .playToClient(PoleTurnPayload.TYPE, PoleTurnPayload.CODEC,
                         (p, ctx) -> ctx.player().setDeltaMovement(ctx.player().getDeltaMovement().multiply(-1, 1, -1)))
                 .playToClient(dev.dead4w.deepspace.network.PlayerMotionPayload.TYPE, dev.dead4w.deepspace.network.PlayerMotionPayload.CODEC,

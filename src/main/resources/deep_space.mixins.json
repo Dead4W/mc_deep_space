@@ -84,6 +84,8 @@
     "client.VoidChunkUpdatesMixin",
     "client.FreeLookTurnMixin",
     "client.FreeLookFlyMixin",
+    "client.FreeLookModelMixin",
+    "client.FreeLookHeadMixin",
     "client.JetpackTravelMixin"
   ]
 }

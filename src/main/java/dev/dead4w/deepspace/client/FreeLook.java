@@ -84,6 +84,11 @@ public final class FreeLook {
         return on;
     }
 
+    /** The view's whole orientation, or the upright one of the player's yaw and pitch when not free. */
+    static Quaternionf orientation(net.minecraft.world.entity.player.Player p, float partial) {
+        return on || levelling ? new Quaternionf(Q) : of(p.getViewYRot(partial), p.getViewXRot(partial), 0);
+    }
+
     public static Vec3 forward() {
         return axis(0, 0, -1);
     }
