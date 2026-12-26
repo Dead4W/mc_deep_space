@@ -7,15 +7,19 @@ import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Mirror;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.chunk.LevelChunk;
+import org.jetbrains.annotations.Nullable;
 import org.joml.Quaterniond;
 import org.joml.Vector3d;
 
 /** Local Y increases outwards. A section on either side of a cut is present in both levels. */
 public final class Interior {
     private static final String PREFIX = "generic_earth_";
-    static final int FLOOR = -64;
-    static final int STEP = 352;
-    private static final int BAND = 16;
+    public static final int FLOOR = -64;
+    public static final int STEP = 352;
+    public static final int BAND = 16;
     private static final Planet EARTH = Planet.OVERWORLD;
 
     private Interior() {}
@@ -42,6 +46,67 @@ public final class Interior {
         return 32 * (int)Math.round((EARTH.mapRadius() - EARTH.seaLevel() + FLOOR) / 32);
     }
 
+    /** Heights just below the floor of the surface level. It has no blocks there: reads and edits go to layer one. */
+    public static boolean under(Level level, int y) {
+        return y < FLOOR && y >= FLOOR - BAND && level.dimension() == Level.OVERWORLD;
+    }
+
+    /** Whether a move between two layers is the plain step from one to the other: not when rock raised it, {@link #landing}. */
+    static boolean level(Level from, Level to, net.minecraft.world.phys.Vec3 shift) {
+        int a = index(from.dimension()), b = index(to.dimension());
+        if (a < 0 || b < 0 || Math.abs(a - b) != 1) return false;
+        int step = Math.min(a, b) == 0 ? STEP - FLOOR : STEP;
+        return shift.distanceToSqr(0, b > a ? step : -step, 0) < 1e-6;
+    }
+
+    /** How deep blocks can be read in this level. */
+    public static int lowest(Level level, int floor) {
+        return level.dimension() == Level.OVERWORLD ? floor - BAND : floor;
+    }
+
+    private static BlockPos below(BlockPos pos) {
+        return pos.above(STEP - FLOOR);
+    }
+
+    private static @Nullable ServerLevel resident(ServerLevel surface, BlockPos pos) {
+        var lower = surface.getServer().getLevel(key(1));
+        if (lower == null) return null;
+        var real = SeamView.canonical(lower, pos);
+        if (real == null) real = pos;
+        return lower.getChunkSource().getChunkNow(real.getX() >> 4, real.getZ() >> 4) == null ? null : lower;
+    }
+
+    /** The block {@link #under} the surface level. Never loads a chunk: until it is there the rock is whole. */
+    public static BlockState read(ServerLevel surface, BlockPos pos) {
+        var lower = resident(surface, pos);
+        return lower == null ? Blocks.DEEPSLATE.defaultBlockState() : lower.getBlockState(below(pos));
+    }
+
+    public static @Nullable net.minecraft.world.level.block.entity.BlockEntity entity(ServerLevel surface, BlockPos pos) {
+        var lower = resident(surface, pos);
+        return lower == null ? null : lower.getBlockEntity(below(pos));
+    }
+
+    public static boolean write(ServerLevel surface, BlockPos pos, BlockState state, int flags, int depth) {
+        var lower = resident(surface, pos);
+        return lower != null && lower.setBlock(below(pos), state, flags, depth);
+    }
+
+    /** Where feet at height y (of layer one) stand: not inside rock that the client did not know of. */
+    private static double landing(ServerLevel lower, double x, double y, double z) {
+        var pos = BlockPos.containing(x, y, z);
+        var real = SeamView.canonical(lower, pos);
+        if (real == null) real = pos;
+        LevelChunk chunk = lower.getChunkSource().getChunkNow(real.getX() >> 4, real.getZ() >> 4);
+        if (chunk == null) return STEP;
+        while (pos.getY() < STEP && chunk.getBlockState(real).isCollisionShapeFullBlock(lower, real)) {
+            pos = pos.above();
+            real = real.above();
+            y = pos.getY();
+        }
+        return y;
+    }
+
     static Transfer.Rule rule(ServerLevel level, int i) {
         int core = i * STEP - depth();
         return p -> {
@@ -50,9 +115,9 @@ public final class Interior {
                         new Vector3d(p).sub(0, i == 1 ? STEP - FLOOR : STEP, 0), new Quaterniond());
             if (i == 0) {
                 if (p.y() >= FLOOR) return null;
-                // The Overworld has no lower overlap. Land on the first diggable block.
-                return new Transfer.Target(SpaceSectors.level(level.getServer(), key(1)),
-                        new Vector3d(p.x(), STEP, p.z()), new Quaterniond());
+                var lower = SpaceSectors.level(level.getServer(), key(1));
+                return new Transfer.Target(lower,
+                        new Vector3d(p.x(), landing(lower, p.x(), p.y() + STEP - FLOOR, p.z()), p.z()), new Quaterniond());
             }
             if (p.y() >= Math.max(core, 0)) return null;
             if (core < 0)

@@ -206,6 +206,9 @@ public final class PlanetLodGenerator implements IDhApiWorldGenerator {
      */
     private int trees(List<DhApiTerrainDataPoint> out, int y, int h, double cx, double cz, int col, LodPalette.Trees t,
                       IDhApiBiomeWrapper bw) {
+        long real = sampler.planet.column((int) Math.floor(cx), (int) Math.floor(cz));
+        cx = net.minecraft.world.level.ChunkPos.getX(real);
+        cz = net.minecraft.world.level.ChunkPos.getZ(real);
         long cellX, cellZ;
         boolean trunk;
         if (col < 4) {

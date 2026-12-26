@@ -126,6 +126,7 @@ public final class InteriorWindow {
     private static final int LIMIT = 32768;
     private static final class Flood {
         final BitSet seen = new BitSet();
+        final BitSet lit = new BitSet();
         final long[] queue = new long[LIMIT];
         int size;
 
@@ -167,6 +168,7 @@ public final class InteriorWindow {
         }
         var flood = FLOOD.get();
         flood.seen.clear();
+        flood.lit.clear();
         flood.size = 0;
         int minX = center.getX() - RANGE - 1, minZ = center.getZ() - RANGE - 1;
         var probe = new BlockPos.MutableBlockPos();
@@ -193,11 +195,15 @@ public final class InteriorWindow {
             if (real != null) source.set(real);
             var chunk = remote.get(probe, source);
             if (chunk == null) continue;
-            var state = chunk.getBlockState(source);
+            var state = SeamView.state(chunk.getBlockState(source), source, probe);
             if (!state.isAir()) {
-                int light = other.getBrightness(LightLayer.BLOCK, source)
-                        | other.getBrightness(LightLayer.SKY, source) << 4;
-                blocks.add(new Surface(probe.immutable(), state, light));
+                blocks.add(new Surface(probe.immutable(), state, light(other, source)));
+                // Faces are lit by the air around them, and smoothed with that at their corners.
+                int x = probe.getX() - minX, z = probe.getZ() - minZ, y = (up ? probe.getY() - edge : edge - probe.getY()) - 1;
+                for (int dy = Math.max(0, y - 1); dy <= y + 1; dy++)
+                    for (int dz = Math.max(0, z - 1); dz <= Math.min(WIDTH - 1, z + 1); dz++)
+                        for (int dx = Math.max(0, x - 1); dx <= Math.min(WIDTH - 1, x + 1); dx++)
+                            flood.lit.set((dy * WIDTH + dz) * WIDTH + dx);
             }
             if (flood.size >= LIMIT || state.canOcclude() && state.isCollisionShapeFullBlock(other, source)) continue;
             for (var side : SIDES) {
@@ -209,6 +215,22 @@ public final class InteriorWindow {
                 flood.add(neighbor, x, z, depth);
             }
         }
+        flood.lit.and(flood.seen);
+        for (int index = flood.lit.nextSetBit(0); index >= 0; index = flood.lit.nextSetBit(index + 1)) {
+            int depth = index / (WIDTH * WIDTH) + 1;
+            probe.set(index % WIDTH + minX, up ? edge + depth : edge - depth, index / WIDTH % WIDTH + minZ);
+            source.set(probe.getX(), probe.getY() + shift, probe.getZ());
+            var real = SeamView.canonical(other, source);
+            if (real != null) source.set(real);
+            var chunk = remote.get(probe, source);
+            if (chunk == null) continue;
+            var state = chunk.getBlockState(source);
+            if (state.isAir()) blocks.add(new Surface(probe.immutable(), state, light(other, source)));
+        }
         return blocks;
+    }
+
+    private static int light(ServerLevel level, BlockPos pos) {
+        return level.getBrightness(LightLayer.BLOCK, pos) | level.getBrightness(LightLayer.SKY, pos) << 4;
     }
 }

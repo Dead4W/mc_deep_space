@@ -12,7 +12,7 @@ import org.jetbrains.annotations.Nullable;
  * circumference, and the chunks it reads near the player are placed at their image beside the player. The terrain
  * is the same there (the generator samples the sphere, so it is periodic in x).
  * <p>
- * A pole crossing reflects z, which a shift cannot follow: there the frame starts again at the map, and DH reloads.
+ * A pole crossing turns the map round, which a shift cannot follow: there the frame starts again at the map, and DH reloads.
  * <p>
  * Written on the client thread ({@link #follow}); read from DH's threads, the integrated server's included.
  */

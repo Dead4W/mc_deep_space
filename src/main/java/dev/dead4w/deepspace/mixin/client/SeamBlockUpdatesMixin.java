@@ -1,9 +1,9 @@
 package dev.dead4w.deepspace.mixin.client;
 
 import dev.dead4w.deepspace.client.SeamProjection;
+import dev.dead4w.deepspace.planet.SeamView;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.core.BlockPos;
-import net.minecraft.world.level.block.Mirror;
 import net.minecraft.world.level.block.state.BlockState;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
@@ -19,7 +19,7 @@ public abstract class SeamBlockUpdatesMixin {
         SeamProjection.images(level, pos.getX() >> 4, z, image -> {
             if (level.hasChunk(image.x, image.z))
                 level.setServerVerifiedBlockState(SeamProjection.at(pos, image),
-                        image.z == z ? state : state.mirror(Mirror.LEFT_RIGHT), flags);
+                        image.z == z ? state : SeamView.turn(state), flags);
         });
     }
 }

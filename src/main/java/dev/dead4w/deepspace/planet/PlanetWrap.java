@@ -6,8 +6,11 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.level.TicketType;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.Mob;
 import net.minecraft.world.entity.RelativeMovement;
+import net.minecraft.world.entity.projectile.Projectile;
 import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.pathfinder.Path;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.event.tick.LevelTickEvent;
@@ -44,12 +47,11 @@ public final class PlanetWrap {
                     || dev.dead4w.deepspace.sable.SableWrap.crossing(pl)))) continue;
             carry(pl, p);
         }
-        if (t % 10 == 0) {
-            List<Entity> moving = new ArrayList<>();
-            for (Entity en : level.getAllEntities())
-                if (!(en instanceof ServerPlayer) && !en.isPassenger() && p.cross(en.getX(), en.getZ(), MARGIN) != null) moving.add(en);
-            for (Entity en : moving) carry(en, p);
-        }
+        // Every tick: past the edge an entity is in a chunk no client is sent.
+        List<Entity> moving = new ArrayList<>();
+        for (Entity en : level.getAllEntities())
+            if (!(en instanceof ServerPlayer || en instanceof Projectile) && !en.isPassenger() && p.cross(en.getX(), en.getZ(), MARGIN) != null) moving.add(en);
+        for (Entity en : moving) carry(en, p);
     }
 
     /** Moves an entity (with its passengers) across a seam if it is past one. */
@@ -70,12 +72,37 @@ public final class PlanetWrap {
                 : EnumSet.noneOf(RelativeMovement.class);
         var before = en.position();
         var velocity = en.getDeltaMovement();
-        float yaw = en.getYRot() + (turn ? 180 : 0);
-        if (!en.teleportTo(level, x, before.y, z, flags, yaw, en.getXRot())) return;
+        // First, so that the client knows what the teleport is.
+        if (turn && en instanceof ServerPlayer pl) pl.connection.send(new PoleTurnPayload(before.x + x, before.z + z));
+        if (!en.teleportTo(level, x, before.y, z, flags, en.getYRot() + (turn ? 180 : 0), en.getXRot())) return;
         en.setDeltaMovement(turn ? velocity.multiply(-1, 1, -1) : velocity);
-        if (en instanceof ServerPlayer pl) {
-            Transfer.rebase(pl, before, turn);
-            if (turn) pl.connection.send(PoleTurnPayload.INSTANCE);
+        if (en instanceof Mob mob) rebase(mob.getNavigation().getPath(), before, x, z, turn);
+        if (en instanceof ServerPlayer pl) Transfer.rebase(pl, before, turn);
+    }
+
+    /** The way ahead of a mob, in the coordinates it has now. */
+    private static void rebase(@org.jetbrains.annotations.Nullable Path path, net.minecraft.world.phys.Vec3 before, double x, double z, boolean pole) {
+        if (path == null) return;
+        int dx = (int) Math.round(pole ? x + before.x : x - before.x), dz = (int) Math.round(pole ? z + before.z : z - before.z);
+        for (int i = 0; i < path.getNodeCount(); i++) {
+            var node = path.getNode(i);
+            path.replaceNode(i, pole ? node.cloneAndMove(dx - 1 - node.x, node.y, dz - 1 - node.z)
+                    : node.cloneAndMove(node.x + dx, node.y, node.z + dz));
+        }
+    }
+
+    /** Nothing is put into the level past its edge, e.g. the drops of a mob hit from the other side. */
+    @SubscribeEvent
+    public static void join(net.neoforged.neoforge.event.entity.EntityJoinLevelEvent e) {
+        Entity en = e.getEntity();
+        if (!(e.getLevel() instanceof ServerLevel level) || en instanceof ServerPlayer || en.isPassenger()) return;
+        Planet p = Planet.of(level.dimension());
+        var c = p == null ? null : p.cross(en.getX(), en.getZ(), MARGIN);
+        if (c == null) return;
+        en.setPos(c.x(), en.getY(), c.z());
+        if (c.overPole()) {
+            en.setYRot(180 + en.getYRot());
+            en.setDeltaMovement(en.getDeltaMovement().multiply(-1, 1, -1));
         }
     }
 

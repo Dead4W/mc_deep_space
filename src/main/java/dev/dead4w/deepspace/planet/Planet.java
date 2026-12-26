@@ -378,6 +378,48 @@ public final class Planet {
     /** How far past a seam things are carried over; farther away (e.g. Sable's ship plots) is left alone. */
     public static final int BAND = 8192;
 
+    /**
+     * The widest strip, in chunks. Over a pole the ground goes on half a circumference away, reflected in z: left
+     * and right would be swapped there. So the map is joined in strips, each turned about its own middle instead.
+     * A strip is off by its width at most, which near a pole is little ground; only at the end of a strip does what
+     * was built on the other side not go on.
+     */
+    public static final int STRIP = 64;
+
+    /** The first chunk x of strip {@code j}, from 0 to half the circumference. Both halves of the map are cut alike. */
+    private int strip(int j) {
+        return (int) ((long) j * (halfC() / 16) / strips());
+    }
+
+    private int strips() {
+        int half = halfC() / 16;
+        // narrower on a small map: the sky turns by a strip's share of the circumference
+        int width = Math.min(STRIP, Math.max(1, half / 48));
+        return (half + width - 1) / width;
+    }
+
+    /** The ends of the strip chunk column x is in, chunks: [from, to). */
+    public int[] strip(int chunkX, int[] out) {
+        int half = halfC() / 16, u = Math.floorMod(chunkX, half);
+        int j = (int) (((long) (u + 1) * strips() - 1) / half);
+        out[0] = chunkX - u + strip(j);
+        out[1] = chunkX - u + strip(j + 1);
+        return out;
+    }
+
+    /** Over a pole x becomes {@code poleX(x) - x}, not yet wrapped (blocks). */
+    public int poleX(double x) {
+        int[] ends = strip((int) Math.floor(x / 16), new int[2]);
+        return (ends[0] + ends[1]) * 16 + halfC();
+    }
+
+    /** The block column that column (x, z) is, up to one map beyond a pole: the same ground, turned ({@link #STRIP}). */
+    public long column(int x, int z) {
+        int q = quarterC();
+        if (z >= -q && z < q) return net.minecraft.world.level.ChunkPos.asLong(x, z);
+        return net.minecraft.world.level.ChunkPos.asLong(poleX(x) - 1 - x, (z < 0 ? -2 : 2) * q - 1 - z);
+    }
+
     /** Where a point past the x seam or over a pole really is, or null if it is on the map. */
     public record Crossing(double x, double z, boolean overPole) {}
 
@@ -390,11 +432,11 @@ public final class Planet {
         int h = halfC(), q = quarterC();
         boolean pole = false;
         if (z < -q - margin && z >= -q - BAND) {
-            x += h;
+            x = poleX(x) - x;
             z = -2.0 * q - z;
             pole = true;
         } else if (z > q + margin && z <= q + BAND) {
-            x += h;
+            x = poleX(x) - x;
             z = 2.0 * q - z;
             pole = true;
         }
@@ -406,7 +448,7 @@ public final class Planet {
     /** The other side of the nearest seam (x or pole), if (x, z) is within {@code dist} of one; else null. */
     public @org.jetbrains.annotations.Nullable Crossing mirror(double x, double z, double dist) {
         int h = halfC(), q = quarterC();
-        if (Math.abs(z) > q - dist && Math.abs(z) <= q) return new Crossing(wrapX(x + h), (z < 0 ? -2.0 * q : 2.0 * q) - z, true);
+        if (Math.abs(z) > q - dist && Math.abs(z) <= q) return new Crossing(wrapX(poleX(x) - x), (z < 0 ? -2.0 * q : 2.0 * q) - z, true);
         if (x > h - dist && x < h) return new Crossing(x - circumference(), z, false);
         if (x >= -h && x < -h + dist) return new Crossing(x + circumference(), z, false);
         return null;

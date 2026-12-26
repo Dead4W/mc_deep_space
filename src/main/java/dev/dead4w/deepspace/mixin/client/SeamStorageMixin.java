@@ -48,6 +48,7 @@ public abstract class SeamStorageMixin {
         int h = deep_space$planet.halfC() / 16, q = deep_space$planet.quarterC() / 16;
         int dx = Math.abs(x - viewCenterX);
         if (Math.abs(dx - 2 * h) <= chunkRadius && Math.abs(z - viewCenterZ) <= chunkRadius) return true;
-        return Math.abs(dx - h) <= chunkRadius && Math.abs(Math.abs(z + viewCenterZ + 1) - 2 * q) <= chunkRadius;
+        // Over a pole a strip is turned about its middle: x comes out up to its width beside the half
+        return Math.abs(dx - h) <= chunkRadius + Planet.STRIP + 1 &&Math.abs(Math.abs(z + viewCenterZ + 1) - 2 * q) <= chunkRadius;
     }
 }

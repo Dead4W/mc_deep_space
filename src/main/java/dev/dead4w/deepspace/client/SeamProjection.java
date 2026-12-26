@@ -12,7 +12,6 @@ import net.minecraft.network.protocol.game.ClientboundLightUpdatePacketData;
 import net.minecraft.util.Mth;
 import net.minecraft.util.SimpleBitStorage;
 import net.minecraft.world.level.ChunkPos;
-import net.minecraft.world.level.block.Mirror;
 import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.chunk.LevelChunkSection;
 import net.minecraft.world.level.levelgen.Heightmap;
@@ -30,34 +29,45 @@ public final class SeamProjection {
     }
 
     public static BlockPos at(BlockPos pos, ChunkPos image) {
-        boolean pole = (pos.getZ() >> 4) != image.z;
-        return new BlockPos(image.getMinBlockX() + (pos.getX() & 15), pos.getY(),
-                image.getMinBlockZ() + ((pole ? ~pos.getZ() : pos.getZ()) & 15));
+        return SeamView.at(pos, image);
     }
 
     public static LevelChunk load(ClientLevel level, ClientboundLevelChunkPacketData data, int x, int z, ChunkPos to) {
         if (to.z == z) return level.getChunkSource().replaceWithPacketData(to.x, to.z, data.getReadBuffer(),
                 data.getHeightmaps(), data.getBlockEntitiesTagsConsumer(to.x, to.z));
-        // A pole reflects Z. Transform the palette data before the renderer observes the chunk load.
+        // Over a pole the ground is turned round. Transform the palette data before the renderer observes the chunk load.
         var source = level.getChunkSource().getChunkNow(x, z);
         if (source == null) return null;
         var buf = new FriendlyByteBuf(Unpooled.buffer());
         try {
             for (var section : source.getSections()) {
+                // Most cells face their like: read the section again and swap the cells that differ.
                 var states = section.getStates().recreate();
                 if (!section.hasOnlyAir()) {
+                    var packed = new FriendlyByteBuf(Unpooled.buffer(section.getStates().getSerializedSize()));
+                    try {
+                        section.getStates().write(packed);
+                        states.read(packed);
+                    } finally {
+                        packed.release();
+                    }
                     for (int y = 0; y < 16; y++)
-                        for (int k = 0; k < 16; k++)
+                        for (int k = 0; k < 8; k++)
                             for (int i = 0; i < 16; i++) {
-                                var state = section.getBlockState(i, y, 15 - k);
-                                states.getAndSetUnchecked(i, y, k, state.mirror(Mirror.LEFT_RIGHT));
+                                var near = states.get(i, y, k);
+                                var far = states.get(15 - i, y, 15 - k);
+                                var first = SeamView.turn(far);
+                                var last = SeamView.turn(near);
+                                if (first != near) states.getAndSetUnchecked(i, y, k, first);
+                                if (last != far) states.getAndSetUnchecked(15 - i, y, 15 - k, last);
                             }
                 }
                 var biomes = section.getBiomes().recreate();
-                for (int y = 0; y < 4; y++)
+                var biome = section.getNoiseBiome(0, 0, 0);
+                if (section.getBiomes().maybeHas(other -> other != biome)) for (int y = 0; y < 4; y++)
                     for (int k = 0; k < 4; k++)
                         for (int i = 0; i < 4; i++)
-                            biomes.getAndSetUnchecked(i, y, k, section.getNoiseBiome(i, y, 3 - k));
+                            biomes.getAndSetUnchecked(i, y, k, section.getNoiseBiome(3 - i, y, 3 - k));
                 new LevelChunkSection(states, biomes).write(buf);
             }
             CompoundTag heights = new CompoundTag();
@@ -67,7 +77,7 @@ public final class SeamProjection {
                 if (!data.getHeightmaps().contains(name)) continue;
                 var from = new SimpleBitStorage(bits, 256, data.getHeightmaps().getLongArray(name));
                 var target = new SimpleBitStorage(bits, 256);
-                for (int i = 0; i < 256; i++) target.set(i, from.get(i ^ 240));
+                for (int i = 0; i < 256; i++) target.set(i, from.get(i ^ 255));
                 heights.putLongArray(name, target.getRaw());
             }
             return level.getChunkSource().replaceWithPacketData(to.x, to.z, buf, heights,
@@ -78,20 +88,30 @@ public final class SeamProjection {
         }
     }
 
-    /** Terrain Voxel 0.2.6 stores X fastest, then Z, then Y in both resolutions. */
-    public static void reflectVoxels(CompoundTag tag) {
+    /** Half a turn. Terrain Voxel 0.2.6 stores X fastest, then Z, then Y in both resolutions. */
+    public static void turnVoxels(CompoundTag tag) {
         int[] indices = tag.getIntArray("i");
-        for (int i = 0; i < indices.length; i++) indices[i] ^= 240;
-        long[] coarse = tag.getLongArray("c");
-        for (int i = 0; i < coarse.length; i++) coarse[i] = Long.reverseBytes(coarse[i]);
-        long[] wide = tag.getLongArray("b");
-        if (wide.length == 0 || wide.length % 4 != 0) return;
-        long[] mirrored = new long[wide.length];
-        for (int i = 0; i < wide.length; i++) {
-            long rows = Long.reverseBytes(wide[i]);
-            mirrored[i ^ 3] = ((rows & 0xff00ff00ff00ff00L) >>> 8) | ((rows & 0x00ff00ff00ff00ffL) << 8);
+        for (int i = 0; i < indices.length; i++) indices[i] ^= 255;
+        tag.putLongArray("c", turned(tag.getLongArray("c"), false));
+        tag.putLongArray("b", turned(tag.getLongArray("b"), true));
+        // The second material of a block, by the same index
+        var layers = tag.getCompound("layers");
+        if (layers.isEmpty()) return;
+        var there = new CompoundTag();
+        for (var key : layers.getAllKeys()) {
+            var layer = layers.getCompound(key).copy();
+            long[] mask = layer.getLongArray("mask");
+            layer.putLongArray("mask", turned(mask, mask.length == 64));
+            there.put(Integer.toString(Integer.parseInt(key) ^ 255), layer);
         }
-        tag.putLongArray("b", mirrored);
+        tag.put("layers", there);
+    }
+
+    /** Cells of 8 x 8 a long, or of 16 x 16 in four. */
+    private static long[] turned(long[] bits, boolean wide) {
+        long[] turned = new long[bits.length];
+        for (int i = 0; i < bits.length; i++) turned[wide ? i ^ 3 : i] = Long.reverse(bits[i]);
+        return turned;
     }
 
     /** The light of a chunk, as received for its image at (x, z). */
@@ -115,8 +135,8 @@ public final class SeamProjection {
         if (!pole) return layers;
         return layers.stream().map(layer -> {
             byte[] copy = new byte[layer.length];
-            // Each Z row holds 16 four-bit light samples. Preserve X and Y.
-            for (int i = 0; i < layer.length; i += 8) System.arraycopy(layer, i ^ 120, copy, i, 8);
+            // Four bits a cell, x fastest, then z, then y: 128 bytes a height, turned end for end.
+            for (int i = 0; i < layer.length; i++) copy[i] = (byte) ((layer[i ^ 127] & 15) << 4 | layer[i ^ 127] >> 4 & 15);
             return copy;
         }).toList();
     }

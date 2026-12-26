@@ -13,6 +13,7 @@ import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.*;
 import dev.dead4w.deepspace.DeepSpace;
 import dev.dead4w.deepspace.planet.Planet;
+import dev.dead4w.deepspace.planet.SeamView;
 import dev.dead4w.deepspace.planet.Sun;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.ShaderInstance;
@@ -161,6 +162,13 @@ public final class Clouds {
                 all.add(new double[]{t[0], t[1], t[2], t[4] * (0.6 + 0.8 * Math.sqrt(1 - left)) * Math.sqrt(left)});
             }
         all.removeIf(h -> h[3] < 1);
+        // a wake goes on across the edge of the map
+        for (double[] h : all) {
+            var image = SeamView.image(p, h[0], h[2], cam.x, cam.z);
+            if (image == null) continue;
+            h[0] = image.x();
+            h[2] = image.z();
+        }
         all.sort(Comparator.comparingDouble(h -> (h[0] - cam.x) * (h[0] - cam.x) + (h[1] - cam.y) * (h[1] - cam.y) + (h[2] - cam.z) * (h[2] - cam.z)));
         int n = Math.min(HOLES, all.size());
         float[] out = new float[n * 4];
@@ -172,6 +180,40 @@ public final class Clouds {
             out[i * 4 + 3] = (float) h[3];
         }
         return out;
+    }
+
+    // ---- over a pole ---------------------------------------------------------------------------------------------------
+
+    /** The clouds lie on the map, and over a pole the map does not go on: those one sees stay, and others take their place. */
+    private static final double SECONDS = 40;
+    private static int sumX, sumZ;
+    private static double left;
+    private static long since;
+
+    /** The camera has come over a pole. */
+    static void turned(Planet p, SeamAfterimage.Shift by) {
+        // back again before the old clouds were gone: the new ones are the old ones now
+        boolean back = Math.floorMod(by.dx() - sumX, p.circumference()) == 0 && by.dz() == sumZ;
+        left = back ? 1 - left() : 1;
+        sumX = by.dx();
+        sumZ = by.dz();
+        since = System.nanoTime();
+    }
+
+    static void stay() {
+        left = 0;
+    }
+
+    private static double left() {
+        return left <= 0 ? 0 : Math.max(0, left - (System.nanoTime() - since) / (SECONDS * 1e9));
+    }
+
+    /** A place on the drifting map, and in the shapes that repeat over it a whole number of times. */
+    private static float[] map(Planet p, double x, double z, float partial) {
+        double c = p.circumference(), period = c / Math.max(1, Math.round(c / CloudMap.PERIOD));
+        x -= CloudMap.drift(partial);
+        x -= Math.floor(x / c) * c;
+        return new float[]{(float) x, (float) z, (float) (x - Math.floor(x / period) * period), (float) (z - Math.floor(z / period) * period)};
     }
 
     // ---- drawing -----------------------------------------------------------------------------------------------------
@@ -210,11 +252,10 @@ public final class Clouds {
         Vec3 cam = e.getCamera().getPosition();
         double alt = cam.y - p.seaLevel();
         double c = p.circumference();
-        double mx = cam.x - CloudMap.drift(partial);
-        mx -= Math.floor(mx / c) * c;
+        float[] at = map(p, cam.x, cam.z, partial), before = map(p, sumX - cam.x, sumZ - cam.z, partial);
         Matrix4f viewProj = new Matrix4f(e.getProjectionMatrix()).mul(e.getModelViewMatrix());
         Matrix4f inv = new Matrix4f(viewProj).invert();
-        Vector3d sun = Sun.local(p, cam.x, cam.z);
+        Vector3d sun = Sun.local(p, cam.x + SkyEase.left(), cam.z);
         float three = (float) Math.max(0, Math.min(1, (alt - FLAT) / (FULL - FLAT)));
         three = three * three * (3 - 2 * three);
         long now = mc.level.getGameTime();
@@ -226,9 +267,10 @@ public final class Clouds {
         shader.safeGetUniform("CamAlt").set((float) alt);
         shader.safeGetUniform("Radius").set((float) p.mapRadius());
         shader.safeGetUniform("Circ").set((float) c);
-        shader.safeGetUniform("CamMap").set((float) mx, (float) cam.z);
-        shader.safeGetUniform("NoiseOrigin").set((float) Math.floorMod((long) Math.floor(mx), (long) CloudMap.PERIOD) + (float) (mx - Math.floor(mx)),
-                (float) Math.floorMod((long) Math.floor(cam.z), (long) CloudMap.PERIOD) + (float) (cam.z - Math.floor(cam.z)));
+        shader.safeGetUniform("CamMap").set(at[0], at[1]);
+        shader.safeGetUniform("NoiseOrigin").set(at[2], at[3]);
+        shader.safeGetUniform("TurnedMap").set(before[0], before[1], before[2], before[3]);
+        shader.safeGetUniform("Turned").set((float) left());
         shader.safeGetUniform("Layer").set((float) CloudMap.HEIGHT, (float) (CloudMap.HEIGHT - CloudMap.BELOW),
                 (float) (CloudMap.HEIGHT + CloudMap.ABOVE));
         shader.safeGetUniform("Mode").set(three, amount, (float) ((now + partial) / 20.0 % 100_000));

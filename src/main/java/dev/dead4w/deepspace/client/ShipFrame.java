@@ -149,7 +149,12 @@ public final class ShipFrame {
     }
 
     private static net.minecraft.resources.ResourceKey<net.minecraft.world.level.Level> crossedFrom;
-    private static Vec3 crossedPosition, crossedVelocity;
+    private static Vec3 crossedPosition, crossedBefore, crossedVelocity;
+    private static boolean arriving;
+
+    /** Whether the player is in a new level but not yet put in its place there. */
+    public static boolean arriving() { return arriving; }
+    public static void arrived() { arriving = false; }
 
     /**
      * A move into another level makes a new local player. From one space level to the next the flight goes on: the
@@ -160,7 +165,9 @@ public final class ShipFrame {
         var old = event.getOldPlayer();
         var next = event.getNewPlayer();
         crossedFrom = old.level().dimension();
+        arriving = SeamlessTransition.between(next.level().dimension(), crossedFrom);
         crossedPosition = old.position();
+        crossedBefore = new Vec3(old.xo, old.yo, old.zo);
         crossedVelocity = old.getDeltaMovement();
         if (pilot == old && Space.is(old.level()) && Space.is(next.level())) {
             int shift = next.tickCount - old.tickCount;
@@ -174,12 +181,16 @@ public final class ShipFrame {
 
     /** {@link PlayerMotionPayload}: the velocity after a move into another level, or the player's own kept. */
     public static void motion(Player player, PlayerMotionPayload payload) {
+        arriving = false;
         var from = crossedFrom;
         crossedFrom = null;
-        if (payload.own() && from != null && Space.is(from) && Space.is(player.level())) {
-            var local = Space.toLocal(player.level().dimension(),
-                    Space.toGlobal(from, crossedPosition.x, crossedPosition.y, crossedPosition.z));
-            player.setPos(local.x, local.y, local.z);
+        if (payload.own() && from != null) {
+            var before = crossedBefore.add(payload.shift());
+            player.setPos(crossedPosition.add(payload.shift()));
+            // and is drawn on the way from where it was a tick ago
+            player.xo = player.xOld = before.x;
+            player.yo = player.yOld = before.y;
+            player.zo = player.zOld = before.z;
             player.setDeltaMovement(crossedVelocity);
             return;
         }

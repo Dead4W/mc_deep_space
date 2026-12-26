@@ -43,6 +43,8 @@ dependencies {
     modJars "maven.modrinth:distanthorizons:${dh_version}"
     // JourneyMap: its API (nested in the mod) for compat/JourneyMapCompat
     optionalMods "maven.modrinth:journeymap:${journeymap_version}"
+    // Sodium: the terrain it drew before a seam is kept for a moment (mixin/sodium)
+    optionalMods "maven.modrinth:sodium:${sodium_version}"
     optionalMods "cc.tweaked:cc-tweaked-${minecraft_version}-forge-api:${cc_tweaked_version}"
     compileOnly fileTree(dir: layout.buildDirectory.dir('jarjar'), include: '*.jar')
 }
@@ -57,6 +59,10 @@ def extractJarJar = tasks.register('extractJarJar', Copy) {
     }
     from({ optional.files.findAll { it.name.startsWith('journeymap') }.collect { zipTree(it) } }) {
         include 'META-INF/jarjar/journeymap-api*.jar'
+        eachFile { path = name }
+    }
+    from({ optional.files.findAll { it.name.startsWith('sodium') }.collect { zipTree(it) } }) {
+        include 'META-INF/jarjar/*-mod.jar'
         eachFile { path = name }
     }
     includeEmptyDirs = false

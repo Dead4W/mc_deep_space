@@ -22,8 +22,22 @@ public final class HighView {
         if (near < 0) return near;
         Minecraft mc = Minecraft.getInstance();
         if (mc.level == null || Planet.of(mc.level.dimension()) == null) return near;
-        double over = mc.gameRenderer.getMainCamera().getPosition().y - mc.level.getMaxBuildHeight();
-        return (float) Math.max(16, Math.min(near, over * 0.5));
+        double y = mc.gameRenderer.getMainCamera().getPosition().y;
+        float ground = (float) Math.max(16, Math.min(near, (y - mc.level.getMaxBuildHeight()) * 0.5));
+        double gone = handover(y);
+        if (gone <= 0) return ground;
+        // Nothing nearer than this is drawn: past every LOD. DH's outermost ones reach well over its radius.
+        double all = Math.hypot(y + 64, DhCurvature.radius() * 2 + 2048);
+        return (float) (ground + (Math.max(ground, all) - ground) * gone);
+    }
+
+    /**
+     * How far DH's ground has given way to the planet's mesh at this height (0 to 1). DH has nothing to draw in the
+     * orbital level, so its ground dithers out on the way up to it, and the crossing changes nothing in sight.
+     */
+    public static double handover(double y) {
+        double t = Math.clamp((y - (Planet.ORBIT_Y - 1000)) / 850, 0.0, 1.0);
+        return t * t * (3 - 2 * t);
     }
 
     /** {@code far} (a far clip distance, blocks), made to reach down to the ground drawn within it from here. */

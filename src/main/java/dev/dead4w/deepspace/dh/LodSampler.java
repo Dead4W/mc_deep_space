@@ -7,6 +7,7 @@ import dev.dead4w.deepspace.planet.PlanetTiles;
 import net.minecraft.core.Holder;
 import net.minecraft.core.QuartPos;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.biome.Biome;
 import net.minecraft.world.level.biome.BiomeSource;
 import net.minecraft.world.level.biome.Climate;
@@ -69,6 +70,9 @@ public final class LodSampler {
 
     /** The y of the top solid block of the ground at (x, z). */
     public int height(int x, int z) {
+        long real = planet.column(x, z);
+        x = ChunkPos.getX(real);
+        z = ChunkPos.getZ(real);
         if (terrain instanceof MoonTerrain t) return clampY((int) Math.ceil(t.height(x, z)) - 1);
         if (terrain instanceof MarsTerrain t) return clampY((int) Math.ceil(t.height(x, z)) - 1);
         return refine(x, z, guess(x, z));
@@ -136,6 +140,9 @@ public final class LodSampler {
 
     /** The biome at the surface (y): at least sea level, so an ocean floor reads as ocean, not as a cave biome. */
     public Holder<Biome> biome(int x, int y, int z) {
+        long real = planet.column(x, z);
+        x = ChunkPos.getX(real);
+        z = ChunkPos.getZ(real);
         return source.getNoiseBiome(QuartPos.fromBlock(x), QuartPos.fromBlock(Math.max(y, sea)), QuartPos.fromBlock(z), sampler);
     }
 

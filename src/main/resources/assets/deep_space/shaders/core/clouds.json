@@ -109,6 +109,18 @@
             ]
         },
         {
+            "name": "TurnedMap",
+            "type": "float",
+            "count": 4,
+            "values": [0, 0, 0, 0]
+        },
+        {
+            "name": "Turned",
+            "type": "float",
+            "count": 1,
+            "values": [0]
+        },
+        {
             "name": "Layer",
             "type": "float",
             "count": 3,

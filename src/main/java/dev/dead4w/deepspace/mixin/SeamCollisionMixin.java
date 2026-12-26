@@ -2,6 +2,7 @@ package dev.dead4w.deepspace.mixin;
 
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
+import dev.dead4w.deepspace.planet.Interior;
 import dev.dead4w.deepspace.planet.SeamView;
 import dev.dead4w.deepspace.planet.SpaceChunks;
 import net.minecraft.core.BlockPos;
@@ -29,7 +30,7 @@ public abstract class SeamCollisionMixin {
         if (collisionGetter instanceof Level level) {
             // Cursor3D classifies its outer cells as faces/edges. Keep a one-cell margin
             // so blocks at build limits still get the same collision checks.
-            y0 = Math.max(y0, level.getMinBuildHeight() - 1);
+            y0 = Math.max(y0, Interior.lowest(level, level.getMinBuildHeight()) - 1);
             y1 = Math.min(y1, level.getMaxBuildHeight());
             if (y0 > y1 || SpaceChunks.outsidePlotsInSpace(level, x0, z0, x1, z1)) {
                 // Inclusive endpoints with zero width make advance() return false immediately.
@@ -42,6 +43,7 @@ public abstract class SeamCollisionMixin {
     @Redirect(method = "computeNext", at = @At(value = "INVOKE",
             target = "Lnet/minecraft/world/level/BlockGetter;getBlockState(Lnet/minecraft/core/BlockPos;)Lnet/minecraft/world/level/block/state/BlockState;"))
     private BlockState deep_space$collision(BlockGetter chunk, BlockPos pos) {
+        if (collisionGetter instanceof Level level && Interior.under(level, pos.getY())) return level.getBlockState(pos);
         if (collisionGetter instanceof ServerLevel level && SeamView.canonical(level, pos) != null)
             return level.getBlockState(pos);
         return chunk.getBlockState(pos);

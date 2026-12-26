@@ -37,7 +37,7 @@ public final class PlanetSkyRenderer {
     /** Space directions → the viewer's world axes (identity in space). */
     static Matrix3d spaceToWorld(ClientLevel level, Vec3 cam) {
         Planet home = Planet.of(level.dimension());
-        return home == null ? new Matrix3d() : home.frame(cam.x, cam.z).transpose();
+        return home == null ? new Matrix3d() : SkyEase.frame(level, home, cam).transpose();
     }
 
     /** The local sun, as a direction in the viewer's world. */

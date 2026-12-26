@@ -19,6 +19,13 @@ public final class SeamHorizon {
     // DH's frame follows the x seam without a jump; only a pole crossing restarts it (DhFrame).
     static boolean waiting(Planet planet, Vec3 camera) {
         double x = camera.x + DhFrameClient.offset();
+        DhHold.follow();
+        if (DhHold.active()) {
+            // DH still has the old ground to draw
+            previous = planet;
+            lastX = x;
+            return waiting = false;
+        }
         if (previous != planet) {
             previous = planet;
             waiting = false;
@@ -52,19 +59,23 @@ public final class SeamHorizon {
                 double angle = i * Math.PI / 6;
                 int x = (int) Math.floor(eye.x + DhFrameClient.offset() + r * Math.cos(angle));
                 int z = (int) Math.floor(eye.z + r * Math.sin(angle));
-                if (!covered(sections, x, z)) return;
+                if (!ground(sections, x, z)) return;
             }
         }
         waiting = false;
     }
 
-    private static boolean covered(List<LodRenderSection> sections, int x, int z) {
+    /** Whether something is drawn there: a section DH has no data for yet can be drawn too, as nothing. */
+    static boolean ground(List<LodRenderSection> sections, int x, int z) {
         for (var section : sections) {
             long pos = section.pos;
             int dx = x - DhSectionPos.getMinCornerBlockX(pos);
             int dz = z - DhSectionPos.getMinCornerBlockZ(pos);
-            if (dx >= 0 && dz >= 0 && Math.max(dx, dz) < DhSectionPos.getBlockWidth(pos)
-                    && section.canRender()) return true;
+            if (dx < 0 || dz < 0 || Math.max(dx, dz) >= DhSectionPos.getBlockWidth(pos)) continue;
+            var container = section.renderBufferContainer;
+            if (container == null || !container.buffersUploaded) continue;
+            for (var buffer : container.getVboOpaqueWrappers()) if (buffer != null && buffer.getVertexCount() > 0) return true;
+            for (var buffer : container.getVboTransparentWrappers()) if (buffer != null && buffer.getVertexCount() > 0) return true;
         }
         return false;
     }

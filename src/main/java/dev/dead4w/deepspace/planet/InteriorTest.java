@@ -31,6 +31,10 @@ public final class InteriorTest {
             check(fresh.getHeight(net.minecraft.world.level.levelgen.Heightmap.Types.WORLD_SURFACE, 8, 8) == 367,
                     "solid chunk height");
             check(fresh.getSections()[0].getStates().getSerializedSize() < 16, "single-state section");
+            earth.setBlock(new BlockPos(3, -55, 3), Blocks.LAVA.defaultBlockState(), 2 | 16);
+            InteriorOverlap.copy(server, new net.minecraft.world.level.ChunkPos(0, 0));
+            for (var pos : BlockPos.betweenClosed(0, -64, 0, 15, -49, 15))
+                check(earth.getBlockState(pos) == first.level().getBlockState(pos.above(416)), "overlap as generated");
             earth.removeBlock(bottom, false);
             check(first.level().getBlockState(bottom.above(416)).isAir(), "shaft");
             check(first.level().getBlockState(bottom.above(415)).is(Blocks.DEEPSLATE), "rock");
@@ -38,7 +42,7 @@ public final class InteriorTest {
             check(window.stream().anyMatch(s -> s.pos().equals(bottom.below()) && s.state().is(Blocks.DEEPSLATE)), "view down");
             first.level().removeBlock(bottom.above(415), false);
             window = InteriorWindow.sample(earth, bottom.getCenter(), false);
-            check(window.stream().noneMatch(s -> s.pos().equals(bottom.below()))
+            check(window.stream().noneMatch(s -> s.pos().equals(bottom.below()) && !s.state().isAir())
                     && window.stream().anyMatch(s -> s.pos().equals(bottom.below(2))), "deeper shaft");
             var layer = first.level();
             for (int y = 0; y <= 80; y++) earth.setBlock(bottom.above(y), Blocks.AIR.defaultBlockState(), 2);

@@ -226,7 +226,7 @@ public final class PlanetView {
     static Eye eye(ClientLevel level, Vec3 cam) {
         Planet home = Planet.of(level.dimension());
         if (home == null) return new Eye(dev.dead4w.deepspace.planet.Space.toGlobal(level.dimension(), cam.x, cam.y, cam.z), new Matrix3d(), null);
-        return new Eye(home.toSpace(cam.x, cam.y, cam.z), home.frame(cam.x, cam.z), home);
+        return new Eye(home.toSpace(cam.x, cam.y, cam.z), SkyEase.frame(level, home, cam), home);
     }
 
     static View view(Planet p, Eye eye, Vec3 cam) {
@@ -389,7 +389,8 @@ public final class PlanetView {
             View v = view(p, eye, cam);
             // the ground is Distant Horizons' here, as far as it draws; high up the horizon is farther than that,
             // and the mesh goes on round it (drawn outside DH's circle)
-            if (surface && v.onPlanet && DhCurvature.rendering() && !SeamHorizon.waiting(p, cam)) {
+            if (surface && v.onPlanet && DhCurvature.rendering() && !SeamHorizon.waiting(p, cam)
+                    && HighView.handover(cam.y) == 0) { // from there on the mesh lies under all of it
                 double dh = DhCurvature.radius();
                 if (Math.sqrt(2 * p.mapRadius() * Math.max(0, v.alt)) < dh) continue;
                 // DH keeps its LODs by their distance from the camera, height included: from some thousands of blocks

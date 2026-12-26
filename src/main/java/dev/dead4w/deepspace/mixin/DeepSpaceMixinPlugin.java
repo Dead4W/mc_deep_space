@@ -17,8 +17,10 @@ public final class DeepSpaceMixinPlugin implements IMixinConfigPlugin {
     @Override
     public boolean shouldApplyMixin(String targetClassName, String mixinClassName) {
         // Sodium replaces LevelRenderer.setupRender and its vanilla section grid.
-        if (mixinClassName.endsWith(".FastFlightSectionsMixin")) return !loaded("sodium");
+        if (mixinClassName.endsWith(".FastFlightSectionsMixin") || mixinClassName.endsWith(".SeamAfterimageMixin")
+                || mixinClassName.endsWith(".SeamSectionsMixin")) return !loaded("sodium");
         if (mixinClassName.endsWith(".JourneyMapBeaconMixin")) return loaded("journeymap");
+        if (mixinClassName.contains(".sodium.")) return loaded("sodium");
         if (mixinClassName.contains(".chunky.")) return loaded("chunky");
         if (mixinClassName.contains(".sable.")) return loaded("sable");
         return true;

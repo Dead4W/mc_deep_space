@@ -63,6 +63,8 @@ public final class DeepSpace {
 
     private static void payloads(RegisterPayloadHandlersEvent e) {
         e.registrar("1")
+                .playToClient(dev.dead4w.deepspace.network.SeamMobsPayload.TYPE, dev.dead4w.deepspace.network.SeamMobsPayload.CODEC,
+                        (p, ctx) -> dev.dead4w.deepspace.client.SeamEntities.receive(p))
                 .playToClient(dev.dead4w.deepspace.network.InteriorViewPayload.TYPE, dev.dead4w.deepspace.network.InteriorViewPayload.CODEC,
                         (p, ctx) -> dev.dead4w.deepspace.client.InteriorView.receive(p))
                 .playToServer(PlanetRequestPayload.TYPE, PlanetRequestPayload.CODEC, (p, ctx) -> {
@@ -91,7 +93,7 @@ public final class DeepSpace {
                     else dev.dead4w.deepspace.client.FreeLookModel.receive(p);
                 })
                 .playToClient(PoleTurnPayload.TYPE, PoleTurnPayload.CODEC,
-                        (p, ctx) -> ctx.player().setDeltaMovement(ctx.player().getDeltaMovement().multiply(-1, 1, -1)))
+                        (p, ctx) -> dev.dead4w.deepspace.client.PoleTurn.next(p))
                 .playToClient(dev.dead4w.deepspace.network.PlayerMotionPayload.TYPE, dev.dead4w.deepspace.network.PlayerMotionPayload.CODEC,
                         (p, ctx) -> dev.dead4w.deepspace.client.ShipFrame.motion(ctx.player(), p))
                 .playToClient(dev.dead4w.deepspace.network.ShipRenamedPayload.TYPE, dev.dead4w.deepspace.network.ShipRenamedPayload.CODEC,

@@ -6,14 +6,19 @@ import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.server.level.TicketType;
 import net.minecraft.util.Mth;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.projectile.Projectile;
+import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.portal.DimensionTransition;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
+import net.neoforged.neoforge.event.tick.EntityTickEvent;
 import net.neoforged.neoforge.event.tick.LevelTickEvent;
+import net.neoforged.neoforge.event.tick.ServerTickEvent;
 import org.jetbrains.annotations.Nullable;
 import org.joml.Quaterniond;
 import org.joml.Vector3d;
@@ -199,8 +204,39 @@ public final class Transfer {
         return t.vel.scale(0.5).add(e.position().subtract(t.pos).scale(0.5));
     }
 
+    // Defer dimension changes until all levels finish so a projectile cannot tick twice.
+    private static final TicketType<ChunkPos> FLIGHT = TicketType.create("deep_space_flight",
+            java.util.Comparator.comparingLong(ChunkPos::toLong), 40);
+    private static final List<Projectile> SHOTS = new ArrayList<>();
+
+    @SubscribeEvent
+    public static void flight(EntityTickEvent.Post event) {
+        if (!(event.getEntity() instanceof Projectile shot) || !(shot.level() instanceof ServerLevel level)
+                || shot.isRemoved() || shot.isPassenger() || Math.abs(shot.getX()) > 10_000_000
+                || shot.getY() > 30_000_000) return;
+        Planet p = Planet.of(level.dimension());
+        if (p != null) PlanetWrap.carry(shot, p);
+        Rule rule = rule(level);
+        if (rule != null && entityTarget(rule, shot) != null) SHOTS.add(shot);
+    }
+
+    @SubscribeEvent
+    public static void finishFlight(ServerTickEvent.Post event) {
+        for (var shot : SHOTS) {
+            if (shot.isRemoved() || !(shot.level() instanceof ServerLevel level)) continue;
+            var rule = rule(level);
+            var t = rule == null ? null : entityTarget(rule, shot);
+            if (t == null) continue;
+            var chunk = new ChunkPos(net.minecraft.core.BlockPos.containing(t.pos().x, t.pos().y, t.pos().z));
+            t.level().getChunkSource().addRegionTicket(FLIGHT, chunk, 2, chunk);
+            teleport(shot, t.level(), t.pos(), t.turn(), t.push(), t.scale());
+        }
+        SHOTS.clear();
+    }
+
     @SubscribeEvent
     public static void stopped(net.neoforged.neoforge.event.server.ServerStoppedEvent e) {
+        SHOTS.clear();
         Planet.serverStopped();
     }
 
@@ -210,10 +246,11 @@ public final class Transfer {
         Rule rule = rule(level);
         if (rule == null) return;
         if (SABLE) dev.dead4w.deepspace.sable.SableTransfer.tick(level, rule);
-        boolean all = level.getGameTime() % 10 == 0;
+        // The rules of space are costly, and nothing there marks where a sector ends.
+        boolean all = !Space.is(level) || level.getGameTime() % 10 == 0;
         List<Entity> moving = new ArrayList<>();
         for (Entity en : all ? level.getAllEntities() : List.copyOf(level.players())) {
-            if (en.isPassenger() || en.isRemoved()) continue;
+            if (en instanceof Projectile || en.isPassenger() || en.isRemoved()) continue;
             if (SABLE && dev.dead4w.deepspace.sable.SableTransfer.aboard(en)) continue;
             if (en.getY() > 30_000_000 || Math.abs(en.getX()) > 10_000_000) continue; // Sable's ship plots
             Target t = entityTarget(rule, en);
@@ -276,21 +313,28 @@ public final class Transfer {
                 else e.moveTo(at.x, at.y, at.z, yaw, pitch);
             }
             e.setDeltaMovement(vel);
-            if (e instanceof ServerPlayer sp) sp.connection.send(new dev.dead4w.deepspace.network.PlayerMotionPayload(vel.x, vel.y, vel.z, false));
+            if (e instanceof ServerPlayer sp) sp.connection.send(new dev.dead4w.deepspace.network.PlayerMotionPayload(vel.x, vel.y, vel.z, false, Vec3.ZERO));
             return;
         }
-        // Between space levels nothing turns or scales: the client keeps its own position and velocity.
-        boolean own = Space.is(e.level()) && Space.is(to) && scale == 1 && push.lengthSquared() == 0
-                && turn.equals(new Quaterniond(), 1e-12);
+        // Where nothing turns or scales the client keeps its own position and velocity.
+        Vec3 shift = at.subtract(e.position());
+        boolean own = scale == 1 && push.lengthSquared() == 0 && turn.equals(new Quaterniond(), 1e-12)
+                && (Space.is(e.level()) && Space.is(to) || Planet.of(to.dimension()) != null && Planet.of(to.dimension()) == Planet.of(e.level().dimension())
+                || Interior.level(e.level(), to, shift));
         var source = e.level().dimension().location();
+        // All of it at once: a client that has the new level but not yet its place there can draw nothing
+        var held = e instanceof ServerPlayer going && !going.connection.suspendFlushingOnServerThread ? going.connection : null;
+        if (held != null) held.suspendFlushing();
         Entity moved = e.changeDimension(new DimensionTransition(to, at, vel, yaw, pitch, DimensionTransition.DO_NOTHING));
         DeepSpace.LOG.info("{} moved {} -> {} ({}), {} blocks/s", e.getName().getString(), source,
                 to.dimension().location(), String.format(java.util.Locale.ROOT, "%.0f %.0f %.0f", at.x, at.y, at.z),
                 String.format(java.util.Locale.ROOT, "%.1f", vel.length() * 20));
+        if (e instanceof net.minecraft.world.entity.Mob mob && moved instanceof net.minecraft.world.entity.Mob next) SeamQuery.follow(mob, next);
         if (moved instanceof ServerPlayer pl) {
             pl.setDeltaMovement(vel);
             // to the client, after its respawn in the new level (vanilla's motion packet would clamp it to 78 blocks/s)
-            pl.connection.send(new dev.dead4w.deepspace.network.PlayerMotionPayload(vel.x, vel.y, vel.z, own));
+            pl.connection.send(new dev.dead4w.deepspace.network.PlayerMotionPayload(vel.x, vel.y, vel.z, own, shift));
         }
+        if (held != null) held.resumeFlushing();
     }
 }

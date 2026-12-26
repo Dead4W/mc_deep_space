@@ -6,6 +6,8 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ChunkTrackingView;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.Level;
+import net.minecraft.world.level.block.Rotation;
+import net.minecraft.world.level.block.state.BlockState;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.function.Consumer;
@@ -49,20 +51,37 @@ public final class SeamView implements ChunkTrackingView {
         if (x >= -h && x < h && z >= -q && z < q) return null;
         if (Math.abs((long)x) > h + Planet.BAND / 16 || Math.abs((long)z) > q + Planet.BAND / 16) return null;
         if (z < -q || z >= q) {
-            x += h;
+            x = turned(p, x);
             z = (z < 0 ? -2 : 2) * q - 1 - z;
         }
         return new ChunkPos(Math.floorMod(x + h, 2 * h) - h, z);
+    }
+
+    /** The chunk column x over a pole, not yet wrapped. */
+    private static int turned(Planet p, int x) {
+        return p.poleX(x * 16.0) / 16 - 1 - x;
     }
 
     public static @Nullable BlockPos canonical(Level level, BlockPos at) {
         Planet p = Planet.of(level.dimension());
         if (p == null) return null;
         ChunkPos real = canonical(p, at.getX() >> 4, at.getZ() >> 4);
-        if (real == null) return null;
-        boolean pole = real.z != at.getZ() >> 4;
-        return new BlockPos(real.getMinBlockX() + (at.getX() & 15), at.getY(),
-                real.getMinBlockZ() + ((pole ? ~at.getZ() : at.getZ()) & 15));
+        return real == null ? null : at(at, real);
+    }
+
+    /** The cell of chunk {@code to} that {@code pos} is, {@code to} being its chunk or an image of it. */
+    public static BlockPos at(BlockPos pos, ChunkPos to) {
+        int flip = pos.getZ() >> 4 != to.z ? 15 : 0;
+        return new BlockPos(to.getMinBlockX() + (pos.getX() & 15 ^ flip), pos.getY(), to.getMinBlockZ() + (pos.getZ() & 15 ^ flip));
+    }
+
+    /** A block as it stands across the edge between two images of its place: over a pole it is turned with the ground. */
+    public static BlockState state(BlockState state, BlockPos from, BlockPos to) {
+        return from.getZ() == to.getZ() ? state : turn(state);
+    }
+
+    public static BlockState turn(BlockState state) {
+        return state.rotate(Rotation.CLOCKWISE_180);
     }
 
     /** All nearby map images of a canonical chunk. A corner also needs the diagonal image. */
@@ -73,8 +92,10 @@ public final class SeamView implements ChunkTrackingView {
         if (x >= h - 40) out.accept(new ChunkPos(x - 2 * h, z));
         if (z < -q + 40 || z >= q - 40) {
             int reflected = (z < 0 ? -2 : 2) * q - 1 - z;
-            if (x < 40) out.accept(new ChunkPos(x + h, reflected));
-            if (x >= -40) out.accept(new ChunkPos(x - h, reflected));
+            int across = Math.floorMod(turned(p, x) + h, 2 * h) - h;
+            out.accept(new ChunkPos(across, reflected));
+            if (across < -h + 40) out.accept(new ChunkPos(across + 2 * h, reflected));
+            if (across >= h - 40) out.accept(new ChunkPos(across - 2 * h, reflected));
         }
     }
 
@@ -84,7 +105,8 @@ public final class SeamView implements ChunkTrackingView {
         if (Math.abs(x - eyeX) < h / 2) return null;
         boolean pole = Math.abs(x - eyeX) < h * 1.5;
         if (pole && Math.abs(eyeZ) < q - Planet.BAND) return null;
-        double xx = x + Math.copySign(pole ? h : 2 * h, eyeX - x);
+        double xx = pole ? p.poleX(x) - x : x + Math.copySign(2 * h, eyeX - x);
+        if (pole) xx += Math.round((eyeX - xx) / (2 * h)) * 2 * h;
         double zz = pole ? Math.copySign(2 * q, eyeZ) - z : z;
         if (Math.abs(xx - eyeX) > Planet.BAND || Math.abs(zz - eyeZ) > Planet.BAND) return null;
         return new Planet.Crossing(xx, zz, pole);

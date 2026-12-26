@@ -25,6 +25,9 @@ uniform float Circ;
 // the camera's map x, z (the wind's drift taken off x), and the same within the shapes' period
 uniform vec2 CamMap;
 uniform vec2 NoiseOrigin;
+// the same two for the map as it was before the camera came over a pole, turned half round; how much of its clouds is left
+uniform vec4 TurnedMap;
+uniform float Turned;
 // the layer: its middle, the bases, the tallest tops (heights over sea level)
 uniform vec3 Layer;
 // x: how near the camera is to the layer (0..1: the fine detail, the holes), y: how cloudy the planet (1: the
@@ -42,6 +45,11 @@ out vec4 fragColor;
 // the shapes' period (CloudMap.PERIOD) and texels
 const float PERIOD = 16384.0;
 const float TEXEL = 16.0;
+// ... fitted to the circumference, so that the shapes meet where the map does
+float period = Circ / max(round(Circ / PERIOD), 1.0);
+// the map now looked at
+vec2 camMap = CamMap;
+vec2 noiseOrigin = NoiseOrigin;
 // how far the clouds are seen; how far the fine detail reaches
 const float FAR = 150000.0;
 const float NEAR = 4000.0;
@@ -71,7 +79,7 @@ vec3 toMap(vec3 p) {
 }
 
 vec2 cell(vec3 m) {
-    vec2 uv = vec2((CamMap.x + m.x) / Circ, 0.5 + (CamMap.y + m.z) / (Circ * 0.5));
+    vec2 uv = vec2((camMap.x + m.x) / Circ, 0.5 + (camMap.y + m.z) / (Circ * 0.5));
     return textureLod(Coverage, uv, 0.0).rg;
 }
 
@@ -85,16 +93,15 @@ float threshold(float cover) {
 vec3 field(vec2 xz, float lod) {
     // Integer turns over the full map keep the secondary field continuous when wind
     // crosses the longitude seam. Its broader cells also break up the repeating towers.
-    vec2 cycles = round(vec2(0.344, 0.258) * (Circ / PERIOD));
-    vec2 uv2 = mat2(cycles.x, -cycles.y, cycles.y, cycles.x) * ((CamMap + xz) / Circ);
+    vec2 cycles = round(vec2(0.344, 0.258) * (Circ / period));
+    vec2 uv2 = mat2(cycles.x, -cycles.y, cycles.y, cycles.x) * ((camMap + xz) / Circ);
     vec2 b = textureLod(Shapes, uv2 + vec2(0.37, 0.71), max(lod - 1.2, 0.0)).rb;
-    vec2 uv = (NoiseOrigin + xz) / PERIOD;
+    vec2 uv = (noiseOrigin + xz) / period;
     vec3 a = textureLod(Shapes, uv + (b.y - 0.5) * vec2(0.10, 0.055), lod).rgb;
     return vec3((mix(a.r, b.x, 0.39) - 0.5) * 1.36 + 0.5, a.g, mix(a.b, b.y, 0.65));
 }
 
-// the clouds' density at a map point; step: the march's step there (how much detail it can see)
-float density(vec3 m, float step, float dist) {
+float cloud(vec3 m, float step, float dist) {
     float h = (m.y - Layer.y) / (Layer.z - Layer.y);
     if (h < 0.0 || h > 1.0) return 0.0;
     vec2 c = cell(m);
@@ -122,19 +129,32 @@ float density(vec3 m, float step, float dist) {
     if (hn >= 1.0) return 0.0;
     // the puffs change with the height (two samples drifting apart as it rises), so the sides are lumpy, not
     // streaked straight up
-    vec2 uv = (NoiseOrigin + m.xz) / PERIOD;
+    vec2 uv = (noiseOrigin + m.xz) / period;
     float plod = max(lod - 1.0, 0.0);
-    float puff = 0.5 * textureLod(Shapes, uv + m.y * vec2(0.9, 0.4) / PERIOD, plod).g
-               + 0.5 * textureLod(Shapes, (CamMap + m.xz) * (round(1.7 * Circ / PERIOD) / Circ) + m.y * vec2(-0.5, 0.85) / PERIOD, plod).g;
+    float puff = 0.5 * textureLod(Shapes, uv + m.y * vec2(0.9, 0.4) / period, plod).g
+               + 0.5 * textureLod(Shapes, (camMap + m.xz) * (round(1.7 * Circ / period) / Circ) + m.y * vec2(-0.5, 0.85) / period, plod).g;
     // a rounded top
     float shape = over - 0.14 * hn * hn - 0.015;
     // the edges break up in puffs, more so high up (cauliflower tops)
     float edge = (1.0 - puff) * (0.04 + 0.06 * hn);
     if (Mode.x > 0.0 && dist < NEAR) {
-        vec3 q = vec3(CamMap.x + m.x, m.y, CamMap.y + m.z) / 140.0 + vec3(0.0, Mode.z * 0.01, 0.0);
+        vec3 q = vec3(camMap.x + m.x, m.y, camMap.y + m.z) / 140.0 + vec3(0.0, Mode.z * 0.01, 0.0);
         edge += (noise(q) * 0.6 + noise(q * 2.7) * 0.4 - 0.5) * 0.05 * Mode.x * (1.0 - dist / NEAR);
     }
-    float dens = clamp((shape - edge) * 5.0, 0.0, 1.0) * smoothstep(0.0, 0.025, hb) * (1.0 - smoothstep(0.68, 1.0, hn));
+    return clamp((shape - edge) * 5.0, 0.0, 1.0) * smoothstep(0.0, 0.025, hb) * (1.0 - smoothstep(0.68, 1.0, hn));
+}
+
+// the clouds' density at a map point; step: the march's step there (how much detail it can see)
+float density(vec3 m, float step, float dist) {
+    float dens = Turned < 1.0 ? cloud(m, step, dist) : 0.0;
+    if (Turned > 0.0) {
+        camMap = TurnedMap.xy;
+        noiseOrigin = TurnedMap.zw;
+        dens = mix(dens, cloud(vec3(-m.x, m.y, -m.z), step, dist), Turned);
+        camMap = CamMap;
+        noiseOrigin = NoiseOrigin;
+    }
+    if (dens <= 0.0) return 0.0;
     if (Mode.x > 0.0 && dist < 8000.0) {
         for (int i = 0; i < HoleCount; i++) {
             float r = Holes[i].w;
