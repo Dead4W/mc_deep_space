@@ -218,7 +218,12 @@ public final class PlanetView {
      * The viewer relative to a planet: position in space, the map point under it, height above its sea level, the
      * frame at that point, and whether the viewer stands in this planet's own dimension.
      */
-    record View(Planet planet, boolean onPlanet, Vector3d space, double x, double z, double alt, Matrix3d frame) {}
+    record View(Planet planet, boolean onPlanet, Vector3d space, double x, double z, double alt, Matrix3d frame) {
+        /** {@link HighView#flat}: 1 the ground is drawn as the map, 0 as the globe. */
+        double flat() {
+            return onPlanet ? HighView.flat(planet, alt + planet.seaLevel()) : 0;
+        }
+    }
 
     /** Where the camera is in space, and the space directions of the viewer's world axes (columns). */
     record Eye(Vector3d space, Matrix3d world, @org.jetbrains.annotations.Nullable Planet home) {}
@@ -260,29 +265,44 @@ public final class PlanetView {
     /** Which tiles ({@link #around}): their bounds, and the quarter of a tile the viewer is over (their order). */
     private record Patch(int x0, int x1, int z0, int z1, long qx, long qz, List<int[]> tiles) {}
 
-    private record PatchOf(Planet planet, int level, double r) {}
+    private record PatchOf(Planet planet, int level, double r, int image) {}
 
     /** Hundreds of tiles, sorted: kept until the viewer has moved a quarter of a tile (render thread). */
     private static final Map<PatchOf, Patch> PATCHES = new HashMap<>();
 
     /**
-     * Tiles of a level within {@code r} blocks (on the map, x widened for latitude) of the point under the viewer.
-     * Not to be changed: the list is kept.
+     * Tiles of a level within {@code r} blocks (on the map, x widened for latitude on the globe) of the point under
+     * the viewer, also over a pole while the map is drawn. Not to be changed: the list is kept.
      */
     static List<int[]> around(View v, int level, double r) {
         Planet p = v.planet;
+        List<int[]> here = around(v, level, r, 0);
+        if (v.flat() <= 0 || Math.abs(v.z) + r <= p.quarterC()) return here;
+        List<int[]> all = new ArrayList<>(here);
+        for (int n = -1; n <= 1; n += 2) all.addAll(around(v, level, r, n));
+        return all;
+    }
+
+    /**
+     * The ground goes on over the poles, so on the flat map there are more images of the map north and south of it:
+     * image {@code n} is {@code n} map heights away, every odd one mirrored in z and half the way round the planet.
+     * (The real map is turned in narrow strips there, {@link Planet#STRIP}: near a pole that is nearly the same ground.)
+     */
+    private static List<int[]> around(View v, int level, double r, int n) {
+        Planet p = v.planet;
         double size = PlanetTiles.N * PlanetTiles.spacing(p, level);
         double sizeZ = PlanetTiles.N * PlanetTiles.spacingZ(p, level);
-        double cos = Math.max(0.3, Math.cos(p.latitude(v.z)));
-        double rx = Math.min(r / cos, p.halfC());
-        int x0 = (int) Math.floor((v.x - rx) / size), x1 = (int) Math.floor((v.x + rx) / size);
+        double vx = n == 0 ? v.x : p.wrapX(v.x + p.halfC()), vz = n == 0 ? v.z : (double) n * p.mapHeight() - v.z;
+        double cos = Math.max(0.3, Math.cos(p.latitude(v.z))), flat = v.flat();
+        double rx = Math.min(r * (flat + (1 - flat) / cos), p.halfC());
+        int x0 = (int) Math.floor((vx - rx) / size), x1 = (int) Math.floor((vx + rx) / size);
         int columns = PlanetTiles.tilesAround(p, level);
         x1 = Math.min(x1, x0 + columns - 1);
         int pole = columns / 4;
-        int z0 = Math.max(-pole, (int) Math.floor((v.z - r) / sizeZ));
-        int z1 = Math.min(pole - 1, (int) Math.floor((v.z + r) / sizeZ));
-        long qx = (long) Math.floor(v.x / size * 4), qz = (long) Math.floor(v.z / sizeZ * 4);
-        var of = new PatchOf(p, level, r);
+        int z0 = Math.max(-pole, (int) Math.floor((vz - r) / sizeZ));
+        int z1 = Math.min(pole - 1, (int) Math.floor((vz + r) / sizeZ));
+        long qx = (long) Math.floor(vx / size * 4), qz = (long) Math.floor(vz / sizeZ * 4);
+        var of = new PatchOf(p, level, r, n);
         Patch kept = PATCHES.get(of);
         if (kept != null && kept.x0 == x0 && kept.x1 == x1 && kept.z0 == z0 && kept.z1 == z1 && kept.qx == qx && kept.qz == qz)
             return kept.tiles;
@@ -291,7 +311,7 @@ public final class PlanetView {
             for (int tx = x0; tx <= x1; tx++) out.add(new int[]{level, PlanetTiles.wrapTx(p, level, tx), tz});
         // nearest first
         out.sort(Comparator.comparingDouble(t -> {
-            double dx = (t[1] + 0.5) * size - v.x, dz = (t[2] + 0.5) * sizeZ - v.z;
+            double dx = (t[1] + 0.5) * size - vx, dz = (t[2] + 0.5) * sizeZ - vz;
             dx = p.wrapX(dx);
             return dx * dx + dz * dz;
         }));
@@ -305,10 +325,42 @@ public final class PlanetView {
         return Math.min(RING[level], PlanetTiles.N * step * 15);
     }
 
+    /** Near the poles of the globe the rings would need every longitude: finer levels only as far as the map is drawn. */
+    private static double fine(View v) {
+        return Math.abs(v.planet.latitude(v.z)) > Math.toRadians(70) ? v.flat() : 1;
+    }
+
     static boolean useLevel(View v, int level) {
-        double lat = Math.abs(v.planet.latitude(v.z));
-        if (lat > Math.toRadians(70)) return false; // near the poles the rings would need every longitude: globe only
-        return v.alt < ALT[level] * ring(v.planet, level) / RING[level];
+        return fine(v) > 0 && v.alt < ALT[level] * ring(v.planet, level) / RING[level];
+    }
+
+    /** The images of the map ({@link #around}) the viewer can see: the first and the last. */
+    private static int[] images(View v) {
+        if (v.flat() <= 0) return new int[]{0, 0};
+        Planet p = v.planet;
+        double r = p.mapRadius(), h = p.mapHeight();
+        // to the horizon and the mountains behind it, and some more: the ground moves while it turns into the globe
+        double reach = 1.5 * r * (Math.acos(r / (r + Math.max(0, v.alt))) + Math.acos(r / (r + 400)));
+        return new int[]{(int) Math.min(0, Math.floor((v.z - reach) / h + 0.5)), (int) Math.max(0, Math.floor((v.z + reach) / h + 0.5))};
+    }
+
+    /** Where a tile's samples are on image {@code n} of the map, from the viewer ({@code planet.vsh}: Tile). */
+    private static void tile(View v, ClientTile ct, int n) {
+        Planet p = v.planet;
+        int cells = PlanetTiles.N, a = PlanetTiles.APRON;
+        double s = PlanetTiles.spacing(p, ct.level), sz = PlanetTiles.spacingZ(p, ct.level);
+        boolean mirrored = (n & 1) != 0;
+        double x = p.wrapX((ct.tx + 0.5) * cells * s + (mirrored ? p.halfC() : 0) - v.x) - (cells / 2.0 + a) * s;
+        double z = (double) (ct.tz * cells - a) * sz;
+        if (mirrored) {
+            z = -z;
+            sz = -sz;
+        }
+        z += (double) n * p.mapHeight() - v.z;
+        double k = Planet.SIZE; // map blocks → the mesh's
+        shader.safeGetUniform("Tile").set((float) (x * k), (float) (z * k), (float) (s * k), (float) (sz * k));
+        // images over the poles slide under the map itself on the way to the globe, where they are the same ground
+        shader.safeGetUniform("Sink").set((float) (Math.min(Math.abs(n), 3) * Math.min(600, p.mapRadius() * 0.01) * k));
     }
 
     /** Asks the server for missing tiles; true when every tile of the list is here and has a mesh. */
@@ -380,7 +432,9 @@ public final class PlanetView {
         long now = System.currentTimeMillis();
         built = 0;
         boolean surface = eye.home() != null && !Planet.isOrbit(level.dimension());
-        double hole = surface ? loadedRadius(level, cam, mc.options.getEffectiveRenderDistance()) : 0;
+        // (chunks farther below the camera than the render distance are not drawn: no hole for them)
+        int chunks = mc.options.getEffectiveRenderDistance();
+        double hole = surface && cam.y - eye.home().seaLevel() < chunks * 16 ? loadedRadius(level, cam, chunks) : 0;
 
         // one depth range for all planets, so the ground hides a moon under the horizon
         double near = Double.MAX_VALUE, far = 0;
@@ -523,12 +577,15 @@ public final class PlanetView {
         // on the planet the real chunks are drawn inside the render distance: leave that hole
         shader.safeGetUniform("Rings").set((float) (hole * Planet.SIZE), 1e9f); // map blocks → the mesh's
         long now = System.currentTimeMillis();
+        int[] images = images(v);
         if (incomplete) {
+            shader.safeGetUniform("Flat").set(0f); // a plain sphere either way
             shader.safeGetUniform("Morph").set(1e9f, 2e9f, 0f);
             VertexBuffer base = BASES.computeIfAbsent(p, PlanetView::baseSphere);
             base.bind();
             base.drawWithShader(mv, proj, shader);
         }
+        shader.safeGetUniform("Flat").set((float) v.flat());
         for (ClientTile ct : tiles.values()) {
             if (ct.vb == null || (ct.level > 0 && !drawn.get(ct.level).contains(key(ct.level, ct.tx, ct.tz)))) continue;
             // parts of it under finer tiles that are drawn
@@ -544,16 +601,19 @@ public final class PlanetView {
                         }
             }
             morph(v, ct, now);
-            if (covered == null) {
-                ct.vb.bind();
-                ct.vb.drawWithShader(mv, proj, shader);
-                continue;
-            }
-            if (ct.parts == null) buildParts(ct); // cheap next to a whole tile, and needed now (else a hole)
-            for (int i = 0; i < ct.parts.length; i++) {
-                if (covered[i]) continue;
-                ct.parts[i].bind();
-                ct.parts[i].drawWithShader(mv, proj, shader);
+            if (covered != null && ct.parts == null) buildParts(ct); // cheap next to a whole tile, and needed now (else a hole)
+            for (int n = images[0]; n <= images[1]; n++) {
+                tile(v, ct, n);
+                if (covered == null) {
+                    ct.vb.bind();
+                    ct.vb.drawWithShader(mv, proj, shader);
+                    continue;
+                }
+                for (int i = 0; i < ct.parts.length; i++) {
+                    if (covered[i]) continue;
+                    ct.parts[i].bind();
+                    ct.parts[i].drawWithShader(mv, proj, shader);
+                }
             }
         }
         VertexBuffer.unbind();
@@ -682,7 +742,7 @@ public final class PlanetView {
             shader.safeGetUniform("Morph").set(1e9f, 2e9f, 0f);
             return;
         }
-        double climb = Mth.clamp(2 * (1 - v.alt / (ALT[ct.level] * ring(ct.planet, ct.level) / RING[ct.level])), 0, 1);
+        double climb = Mth.clamp(2 * (1 - v.alt / (ALT[ct.level] * ring(ct.planet, ct.level) / RING[ct.level])), 0, 1) * fine(v);
         float end = (float) (ring(ct.planet, ct.level) * climb * Planet.SIZE), start = end * 0.3f; // the ring is in map blocks, the mesh in space
         float young = 1 - Mth.clamp((now - ct.born) / FADE_IN, 0, 1);
         shader.safeGetUniform("Morph").set(start, Math.max(end, start + 1), young * young * (3 - 2 * young));
@@ -869,6 +929,12 @@ public final class PlanetView {
         }
     }
 
+    /** Distance of a sample from the planet's centre, map blocks. */
+    private static double height(float[] pos, int idx) {
+        double x = pos[idx * 3], y = pos[idx * 3 + 1], z = pos[idx * 3 + 2];
+        return Math.sqrt(x * x + y * y + z * z) / Planet.SIZE;
+    }
+
     private static Grid grid(ClientTile ct) {
         Planet p = ct.planet;
         int n = PlanetTiles.N, w = PlanetTiles.W, a = PlanetTiles.APRON;
@@ -924,15 +990,14 @@ public final class PlanetView {
                 int idx = j * w + i;
                 int l = j * w + Math.max(i - 1, 0), r = j * w + Math.min(i + 1, w - 1);
                 int u = Math.max(j - 1, 0) * w + i, dn = Math.min(j + 1, w - 1) * w + i;
-                // normal = (towards +x) × (towards -z): up for flat ground
-                float ex = pos[r * 3] - pos[l * 3], ey = pos[r * 3 + 1] - pos[l * 3 + 1], ez = pos[r * 3 + 2] - pos[l * 3 + 2];
-                float nx = pos[u * 3] - pos[dn * 3], ny = pos[u * 3 + 1] - pos[dn * 3 + 1], nz = pos[u * 3 + 2] - pos[dn * 3 + 2];
-                Vector3f m = new Vector3f(ey * nz - ez * ny, ez * nx - ex * nz, ex * ny - ey * nx);
-                if (m.lengthSquared() < 1e-12f) m.set(pos[idx * 3], pos[idx * 3 + 1], pos[idx * 3 + 2]); // pole row
-                m.normalize();
-                nrm[idx * 3] = m.x;
-                nrm[idx * 3 + 1] = m.y;
-                nrm[idx * 3 + 2] = m.z;
+                // the slopes the ground has on the map: on the globe it is squeezed together, near a pole to nothing
+                double east = (height(pos, r) - height(pos, l)) / ((r - l) * s);
+                double south = (height(pos, dn) - height(pos, u)) / ((dn - u) / w * sz);
+                Vector3d m = p.bodyFrame((ct.tx * n + i - a) * s, (ct.tz * n + j - a) * sz)
+                        .transform(new Vector3d(-east, 1, -south)).normalize();
+                nrm[idx * 3] = (float) m.x;
+                nrm[idx * 3 + 1] = (float) m.y;
+                nrm[idx * 3 + 2] = (float) m.z;
             }
         float[] dh = new float[w * w];
         int[] ccol = new int[w * w];
@@ -1028,7 +1093,7 @@ public final class PlanetView {
             // in a float), UV1/UV2 its normal; the shader morphs into them towards the ring's edge
             bb.addVertex(x, y, z).setColor(g.col[idx]).setUv(g.dh[idx], g.ccol[idx] & 0xFFFFFF)
                     .setUv1(Math.round(g.cnrm[idx * 3] * 32767), Math.round(g.cnrm[idx * 3 + 1] * 32767))
-                    .setUv2(Math.round(g.cnrm[idx * 3 + 2] * 32767), 0)
+                    .setUv2(Math.round(g.cnrm[idx * 3 + 2] * 32767), idx) // and which sample it is: its place on the map
                     .setNormal(g.nrm[idx * 3], g.nrm[idx * 3 + 1], g.nrm[idx * 3 + 2]);
             lastIdx = idx;
             lastDown = down;

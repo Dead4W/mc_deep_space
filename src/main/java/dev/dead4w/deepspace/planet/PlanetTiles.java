@@ -411,12 +411,13 @@ public final class PlanetTiles {
             if (lvl < 0 || lvl >= SPACING.length) continue;
             double size = N * spacing(p, lvl), sizeZ = N * spacingZ(p, lvl);
             int tx = wrapTx(p, lvl, t[1]), tz = t[2];
-            if (lvl == 0 ? tz < -tilesAround(p, 0) / 4 || tz >= tilesAround(p, 0) / 4
-                    : Math.abs(p.wrapX((tx + 0.5) * size - px)) > 200_000 || Math.abs((tz + 0.5) * sizeZ - pz) > 200_000)
-                continue;
+            double x = (tx + 0.5) * size, z = (tz + 0.5) * sizeZ;
+            // straight, or over the nearer pole
+            double dist = Math.min(Math.hypot(p.wrapX(x - px), z - pz),
+                    Math.hypot(p.wrapX(x + p.halfC() - px), p.mapHeight() - Math.abs(z + pz)));
+            if (Math.abs(tz + 0.5) > tilesAround(p, lvl) / 4.0 || lvl > 0 && dist > 280_000) continue;
             Key key = new Key(dim, lvl, tx, tz);
             // coarse levels first; within a level, nearest first
-            double dist = Math.hypot(p.wrapX((tx + 0.5) * size - px), (tz + 0.5) * sizeZ - pz);
             get(key, lvl * 1e7 + dist).thenAccept(data -> {
                 MinecraftServer srv = server;
                 if (srv != null) srv.execute(() -> {

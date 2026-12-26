@@ -40,6 +40,17 @@ public final class HighView {
         return t * t * (3 - 2 * t);
     }
 
+    /**
+     * How far the planet's mesh is laid out as its flat map (1), as the chunks and DH's ground are, and not as the
+     * globe (0). The two agree only on the equator of a map twice as wide as high, so it is the map wherever chunks
+     * or DH are drawn, and turns into the globe on the way up to space.
+     */
+    public static double flat(Planet p, double y) {
+        double top = p.spaceY() * Planet.ENTRY_DOWN;
+        double t = Math.clamp((y - Planet.ORBIT_Y) / (top - Planet.ORBIT_Y), 0.0, 1.0);
+        return 1 - t * t * (3 - 2 * t);
+    }
+
     /** {@code far} (a far clip distance, blocks), made to reach down to the ground drawn within it from here. */
     public static float far(float far) {
         Minecraft mc = Minecraft.getInstance();

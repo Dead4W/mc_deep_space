@@ -3,6 +3,9 @@
     "fragment": "deep_space:planet",
     "samplers": [],
     "uniforms": [
+        { "name": "Flat", "type": "float", "count": 1, "values": [ 0.0 ] },
+        { "name": "Sink", "type": "float", "count": 1, "values": [ 0.0 ] },
+        { "name": "Tile","type": "float", "count": 4, "values": [ 0.0, 0.0, 0.0, 0.0 ] },
         {
             "name": "ModelViewMat",
             "type": "matrix4x4",
